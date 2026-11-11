@@ -12,7 +12,7 @@ Huishouden gebruikt dezelfde huisstijl als Oceanco Fleet Insight en Oceanco Flee
 | Kerncijfers | `StatsStrip` in `src/components/ui/stats-strip.tsx` | Drie tot vijf cijfers in de titelband. Eén cijfer mag `lead` zijn. `tone: "risk"` markeert een tekort. |
 | Grafiekthema | `readChartTheme` in `src/lib/chart-theme.ts` | ECharts-kleuren uit de tokens, met een slate-reeks en een rasterkleur. |
 | Lettertypen | Montserrat via `@fontsource/montserrat`; Libre Baskerville in `public/fonts` | Lokaal meegeleverd, omdat de CSP alleen eigen lettertypen toestaat. |
-| Inlogbeeld | `public/img/auth-horizon.svg` | Eigen illustratie van een nachtelijke zee. Gebruikt op de inlog- en wachtwoordschermen. |
+| Inlogbeeld | `public/img/auth-horizon.svg`, `AuthSeaScene` in `src/components/auth/auth-sea-scene.tsx` | Op de inlogpagina een bewegende 3D-zee in three.js, met maanspoor en sterrenhemel. De library wordt alleen op dat scherm geladen. Zonder WebGL blijft de eigen SVG-illustratie staan; met de instelling "minder beweging" verschijnt een stilstaand beeld. De wachtwoordschermen gebruiken alleen de illustratie. |
 
 ## Opbouw van een pagina
 
@@ -27,6 +27,7 @@ Huishouden gebruikt dezelfde huisstijl als Oceanco Fleet Insight en Oceanco Flee
 - **Kleur.** Gebruik uitsluitend de tokens. Gebruik geen Tailwind-paletkleuren zoals `emerald-…` of `amber-…`, geen hex-waarden, geen verlopen en geen getinte achtergronden.
 - **Status.** Succes, waarschuwing en fout zijn alleen voor een toestand, bijvoorbeeld een tekort of "op koers". Toon die met een `StatusBadge`, een gekleurd cijfer of een dunne gekleurde rand, nooit met een gekleurd vlak.
 - **Typografie.** Kleine labels zijn hoofdletters met brede spatiëring, niet vet. Grote bedragen zijn licht of extra licht. Koppen zijn normaal of medium, niet vet.
+- **3D.** Gebruik 3D alleen als decor, zoals de zee op de inlogpagina. Gebruik het nooit voor bedragen.
 - **Grafieken.** Gebruik één slate-reeks voor gewone reeksen (`theme.series`). Statuskleuren zijn alleen voor betekenis. Assen en rasterlijnen wijken terug, er komt geen gekleurd vlak achter de grafiek, lijnen zijn dun en de grafiek is plat 2D. Perspectief of 3D vervormt bedragen en wordt daarom niet gebruikt voor cijfers.
 - **Thema's.** Iedere pagina moet in licht en donker leesbaar zijn. Controleer ook de mobiele weergave op 390 pixels breed.
 

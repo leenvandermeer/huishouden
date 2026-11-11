@@ -1,5 +1,6 @@
 import { Landmark } from "lucide-react";
 import { cookies } from "next/headers";
+import { AuthSeaScene } from "@/components/auth/auth-sea-scene";
 import { LoginForm } from "@/components/auth/login-form";
 import { PENDING_2FA_COOKIE_NAME, readPendingTwoFactorToken } from "@/modules/auth/totp";
 
@@ -12,6 +13,7 @@ export default async function LoginPage({ searchParams }: { searchParams?: Promi
 
   return (
     <main className="auth-screen grid min-h-screen place-items-center bg-[var(--color-bg)] p-4">
+      <AuthSeaScene />
       <div className="auth-editorial" aria-hidden="true">
         <span>Huishouden</span>
         <p>Rust in je geldzaken, elke dag opnieuw.</p>
