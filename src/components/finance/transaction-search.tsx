@@ -113,8 +113,6 @@ export function TransactionSearch({ accounts, canEdit = true, categories, counte
             <input type="hidden" name="minAmount" value={filters.minAmount != null ? String(filters.minAmount) : ""} />
             <input type="hidden" name="maxAmount" value={filters.maxAmount != null ? String(filters.maxAmount) : ""} />
             <input type="hidden" name="mode" value={filters.review ? "review" : ""} />
-            <input type="hidden" name="pattern" value={filters.pattern ?? ""} />
-            <input type="hidden" name="confidence" value={filters.confidence ?? ""} />
             <strong className="text-xs text-brand">{targetCount.toLocaleString("nl-NL")} geselecteerd</strong>
             {allVisibleSelected && !applyToAllFiltered && result.total > visibleEditableIds.length ? (
               <button type="button" className="text-xs font-semibold text-brand underline underline-offset-2 hover:no-underline" onClick={() => { setSelectedIds([]); setApplyToAllFiltered(true); }}>

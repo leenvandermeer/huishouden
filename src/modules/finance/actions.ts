@@ -442,8 +442,6 @@ function parseRuleScope(value: FormDataEntryValue | null): CategorizationRuleSco
 
 async function parseTransactionFiltersFromForm(formData: FormData): Promise<TransactionSearchFilters> {
   const counterAccountKey = nonEmptyString(formData.get("counterAccountKey"));
-  const pattern = String(formData.get("pattern") ?? "");
-  const confidence = String(formData.get("confidence") ?? "");
   return {
     query: nonEmptyString(formData.get("q")),
     month: nonEmptyString(formData.get("month")),
@@ -455,8 +453,6 @@ async function parseTransactionFiltersFromForm(formData: FormData): Promise<Tran
     minAmount: parseOptionalAmount(formData.get("minAmount")),
     maxAmount: parseOptionalAmount(formData.get("maxAmount")),
     review: formData.get("mode") === "review",
-    pattern: pattern === "terugkerend" || pattern === "afwijking" ? pattern : "alle",
-    confidence: confidence === "high" || confidence === "medium" || confidence === "low" ? confidence : "alle",
   };
 }
 

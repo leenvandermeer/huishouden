@@ -26,7 +26,7 @@ De bestaande volledige transactie-CSV via `/api/export?format=csv` blijft beschi
 
 ## Gefilterde transacties
 
-Filters omvatten zoektekst, periode, rekening, tegenrekening, categorie, soort, bedraggrenzen, reviewstand, patroon, zekerheid en sortering. Paginanummer en paginagrootte tellen niet mee: de CSV bevat de volledige selectie.
+Filters omvatten zoektekst, periode, rekening, tegenrekening, categorie, soort, bedraggrenzen, reviewstand en sortering. Paginanummer en paginagrootte tellen niet mee: de CSV bevat de volledige selectie.
 
 Kolommen: `date`, `account`, `account_iban`, `counterparty`, `counter_account`, `description`, `amount`, `category`, `kind`, `pattern`, `confidence`, `evidence_periods`, `estimated`, `source_file`, `source`.
 

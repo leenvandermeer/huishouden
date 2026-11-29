@@ -22,7 +22,7 @@ UI-componenten bevatten geen SQL. De repository voert databasebewerkingen uit; d
 
 Rekeningen bevatten standen en peildata. Transacties verwijzen naar een rekening en eventueel een categorie en import. Rekeningnotaties verbinden bankbestanden met bestaande rekeningen. Vaste lasten en inkomstenplanning voeden de vooruitblik. Statussen van rapportagecontrolepunten veranderen geen financiële gegevens.
 
-Bestaande tabellen voor virtuele spaarpotten blijven beschikbaar voor compatibiliteit. Dat geldt ook voor de budgettabellen (`budgets`, `annual_budgets`, `hidden_budget_items`): budgetten zijn uit het product verwijderd, maar de tabellen worden in deze release nog niet gedropt. De applicatie leest of schrijft ze niet meer, behalve dat een volledig herstel ze leegmaakt en het archiveren van een categorie er rekening mee houdt. De primaire spaarweergave en rapportagetotalen volgen rekeningstanden en transacties.
+Bestaande tabellen voor virtuele spaarpotten blijven beschikbaar voor compatibiliteit. De budgettabellen (`budgets`, `annual_budgets`, `hidden_budget_items`) zijn met migratie `047_drop_budgets.sql` verwijderd, samen met rapportstatussen van vervallen budgetsignalen. De primaire spaarweergave en rapportagetotalen volgen rekeningstanden en transacties.
 
 ## Bankimport
 

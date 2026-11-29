@@ -49,8 +49,7 @@ test("een oude back-up met budgetdata en geldige checksum valideert en herstelt 
   const inserts = statements.filter((statement) => statement.startsWith("insert into"));
   assert.ok(inserts.some((statement) => statement.startsWith("insert into categories")));
   assert.ok(!inserts.some((statement) => /budget/.test(statement)));
-  // Legacy budget rows reference categories and are cleared before categories are replaced.
-  assert.ok(statements.indexOf("delete from budgets") < statements.indexOf("delete from categories"));
+  assert.ok(!statements.some((statement) => /budget/.test(statement)));
 });
 
 test("een gewijzigde oude back-up wordt nog steeds geweigerd", () => {

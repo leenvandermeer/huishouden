@@ -1,7 +1,5 @@
 import type {
-  TransactionConfidenceFilter,
   TransactionKindFilter,
-  TransactionPatternFilter,
   TransactionSearchFilters,
   TransactionSortField,
 } from "./repository";
@@ -19,8 +17,6 @@ export function parseTransactionFilters(params: Record<string, SearchValue>): Tr
     minAmount: parseAmount(single(params.minAmount)),
     maxAmount: parseAmount(single(params.maxAmount)),
     review: single(params.mode) === "review",
-    pattern: parsePattern(single(params.pattern)),
-    confidence: parseConfidence(single(params.confidence)),
     sortBy: parseSortField(single(params.sortBy)),
     sortDirection: single(params.sortDirection) === "asc" ? "asc" : "desc",
     page: parsePositiveInt(single(params.page)),
@@ -39,8 +35,6 @@ export function transactionFiltersToParams(filters: TransactionSearchFilters, in
   if (filters.minAmount != null) params.set("minAmount", String(filters.minAmount));
   if (filters.maxAmount != null) params.set("maxAmount", String(filters.maxAmount));
   if (filters.review) params.set("mode", "review");
-  set(params, "pattern", filters.pattern, "alle");
-  set(params, "confidence", filters.confidence, "alle");
   set(params, "sortBy", filters.sortBy, "date");
   set(params, "sortDirection", filters.sortDirection, "desc");
   if (includePage && (filters.page ?? 1) > 1) params.set("page", String(filters.page));
@@ -58,14 +52,6 @@ function single(value: SearchValue) {
 function parseKind(value?: string): TransactionKindFilter {
   if (value === "inkomen" || value === "vaste_last" || value === "variabele_uitgave" || value === "reservering" || value === "interne_overboeking" || value === "uitgaven") return value;
   return "alle";
-}
-
-function parsePattern(value?: string): TransactionPatternFilter {
-  return value === "terugkerend" || value === "afwijking" ? value : "alle";
-}
-
-function parseConfidence(value?: string): TransactionConfidenceFilter {
-  return value === "high" || value === "medium" || value === "low" ? value : "alle";
 }
 
 function parseSortField(value?: string): TransactionSortField {

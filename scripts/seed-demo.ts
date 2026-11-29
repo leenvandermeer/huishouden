@@ -255,8 +255,8 @@ async function main() {
 
   // Cascade also empties tables that reference transactions (such as rules), so the regular seed runs afterwards.
   await pool.query(`truncate table
-    transactions, imports, pending_imports, account_aliases, account_balance_observations, pots, budgets, annual_budgets,
-    fixed_expenses, recurring_incomes, planned_cash_events, forecast_event_skips, month_closures, hidden_budget_items,
+    transactions, imports, pending_imports, account_aliases, account_balance_observations, pots,
+    fixed_expenses, recurring_incomes, planned_cash_events, forecast_event_skips, month_closures,
     ignored_suggestions, report_signal_statuses, product_events, audit_log, accounts cascade`);
   run("scripts/seed.ts", { SEED_ADMIN_EMAIL: DEMO_EMAIL, SEED_ADMIN_PASSWORD: DEMO_PASSWORD, SEED_ADMIN_NAME: DEMO_NAME, SEED_ADMIN_PASSWORD_FORCE: "true" });
 

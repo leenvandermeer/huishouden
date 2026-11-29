@@ -277,8 +277,6 @@ export interface AuditLogEntry {
 
 export type TransactionKindFilter = Transaction["kind"] | "uitgaven" | "alle";
 export type TransactionSortField = "date" | "amount" | "counterparty" | "account" | "category";
-export type TransactionPatternFilter = "alle" | "terugkerend" | "afwijking";
-export type TransactionConfidenceFilter = "alle" | "high" | "medium" | "low";
 
 export interface TransactionSearchFilters {
   query?: string;
@@ -291,8 +289,6 @@ export interface TransactionSearchFilters {
   minAmount?: number;
   maxAmount?: number;
   review?: boolean;
-  pattern?: TransactionPatternFilter;
-  confidence?: TransactionConfidenceFilter;
   sortBy?: TransactionSortField;
   sortDirection?: "asc" | "desc";
   page?: number;
@@ -2942,9 +2938,6 @@ export async function archiveCategory(categoryId: string) {
     `select
        c.name,
        (select count(*) from transactions where category_id = c.id)
-       + (select count(*) from budgets where category_id = c.id)
-       + (select count(*) from annual_budgets where category_id = c.id)
-       + (select count(*) from hidden_budget_items where category_id = c.id)
        + (select count(*) from fixed_expenses where category_id = c.id)
        + (select count(*) from categorization_rules where category_id = c.id)
        + (select count(*) from categories child where child.parent = c.name and child.valid_to is null) as total
@@ -3982,12 +3975,6 @@ function buildTransactionWhere(filters: TransactionSearchFilters) {
   if (filters.review) {
     conditions.push(needsCategorySql("t"));
   }
-
-  if (filters.pattern === "terugkerend") conditions.push("recurrence.evidence_count >= 2");
-  if (filters.pattern === "afwijking") conditions.push("recurrence.evidence_count >= 3 and recurrence.average_amount > 0 and abs(abs(t.amount) - recurrence.average_amount) / recurrence.average_amount >= 0.4");
-  if (filters.confidence === "high") conditions.push("recurrence.evidence_count >= 5");
-  if (filters.confidence === "medium") conditions.push("recurrence.evidence_count between 3 and 4");
-  if (filters.confidence === "low") conditions.push("recurrence.evidence_count = 2");
 
   return {
     sql: conditions.length ? `where ${conditions.join(" and ")}` : "",

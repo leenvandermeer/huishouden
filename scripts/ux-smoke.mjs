@@ -28,11 +28,12 @@ function contrastRatio(foreground, background) {
 }
 
 async function assertBrandHeroContrast(page, label) {
-  const colors = await page.locator(".brand-summary-hero").evaluate((element) => ({
+  // The first summary section of the page (e.g. the wealth overview).
+  const colors = await page.locator("main section").first().evaluate((element) => ({
     text: Array.from(element.querySelectorAll("span, p, strong")).map((item) => {
-      let backgroundElement = item.parentElement;
-      let background = getComputedStyle(element).backgroundColor;
-      while (backgroundElement && element.contains(backgroundElement)) {
+      let backgroundElement = item;
+      let background = "rgb(255, 255, 255)";
+      while (backgroundElement) {
         const candidate = getComputedStyle(backgroundElement).backgroundColor;
         if (candidate !== "rgba(0, 0, 0, 0)" && candidate !== "transparent") {
           background = candidate;
@@ -99,10 +100,12 @@ try {
   if (wealthOverflow) throw new Error("Vermogen heeft horizontale overflow op MacBook");
   await assertBrandHeroContrast(macbook.page, "Vermogenssamenvatting in licht thema");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-vermogen.png`, fullPage: true, caret: "initial" });
+  await macbook.page.waitForLoadState("networkidle");
   await macbook.page.getByRole("radio", { name: "Donker", exact: true }).click();
   await macbook.page.locator('html[data-theme="dark"]').waitFor();
   await assertBrandHeroContrast(macbook.page, "Vermogenssamenvatting in donker thema");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-vermogen-donker.png`, fullPage: true, caret: "initial" });
+  await macbook.page.waitForLoadState("networkidle");
   await macbook.page.getByRole("radio", { name: "Licht", exact: true }).click();
   await macbook.page.locator('html[data-theme="light"]').waitFor();
   await macbook.page.goto(`${baseUrl}/categoriseren`, { waitUntil: "domcontentloaded" });
@@ -158,10 +161,12 @@ try {
   if (accountOverflow) throw new Error("Rekeningdetail heeft horizontale overflow op MacBook");
   await assertBrandHeroContrast(macbook.page, "Rekeningsamenvatting in licht thema");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rekening.png`, fullPage: true, caret: "initial" });
+  await macbook.page.waitForLoadState("networkidle");
   await macbook.page.getByRole("radio", { name: "Donker", exact: true }).click();
   await macbook.page.locator('html[data-theme="dark"]').waitFor();
   await assertBrandHeroContrast(macbook.page, "Rekeningsamenvatting in donker thema");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rekening-donker.png`, fullPage: true, caret: "initial" });
+  await macbook.page.waitForLoadState("networkidle");
   await macbook.page.getByRole("radio", { name: "Licht", exact: true }).click();
   await macbook.page.locator('html[data-theme="light"]').waitFor();
 
@@ -195,7 +200,7 @@ try {
   await macbook.page.goto(`${baseUrl}/inzicht?rapport=trends`, { waitUntil: "domcontentloaded" });
   const charts = macbook.page.getByTestId("financial-chart");
   await charts.first().waitFor();
-  await macbook.page.getByRole("heading", { level: 2, name: "Vier antwoorden die ertoe doen" }).waitFor();
+  await macbook.page.getByRole("heading", { level: 2, name: "Vier antwoorden", exact: true }).waitFor();
   if (await charts.count() === 0) throw new Error("Rapport bevat geen interactieve grafieken");
   if (!(await charts.first().getAttribute("aria-label"))) throw new Error("Grafieken missen een toegankelijke beschrijving");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapporten.png`, fullPage: true, caret: "initial" });
@@ -215,7 +220,7 @@ try {
 
   await macbook.page.goto(`${baseUrl}/rapportages?periodType=quarter&view=maanden&referencePeriods=3`, { waitUntil: "domcontentloaded" });
   if (await macbook.page.getByLabel("Periode", { exact: true }).inputValue() !== "quarter") throw new Error("Kwartaalrapport bewaart het gekozen periodetype niet");
-  const quarterHeading = await macbook.page.locator("h1").innerText();
+  const quarterHeading = (await macbook.page.locator("h1").textContent())?.trim() ?? "";
   if (!quarterHeading.startsWith("Kwartaaloverzicht 20")) throw new Error(`Kwartaalrapport heeft een onjuiste kop: ${quarterHeading}`);
   await macbook.page.getByText("Vergelijk kwartalen", { exact: true }).waitFor();
   if (await macbook.page.getByRole("columnheader", { name: "Kwartaal", exact: true }).count() === 0) throw new Error("Kwartaalrapport gebruikt nog geen kwartaal als tabelperiode");
@@ -227,7 +232,7 @@ try {
 
   await macbook.page.goto(`${baseUrl}/rapportages?periodType=year&view=maanden&referencePeriods=3`, { waitUntil: "domcontentloaded" });
   if (await macbook.page.getByLabel("Periode", { exact: true }).inputValue() !== "year") throw new Error("Jaarrapport bewaart het gekozen periodetype niet");
-  const yearHeading = await macbook.page.locator("h1").innerText();
+  const yearHeading = (await macbook.page.locator("h1").textContent())?.trim() ?? "";
   if (!yearHeading.startsWith("Jaaroverzicht 20")) throw new Error(`Jaarrapport heeft een onjuiste kop: ${yearHeading}`);
   await macbook.page.getByText("Vergelijk jaren", { exact: true }).waitFor();
   if (await macbook.page.getByRole("columnheader", { name: "Jaar", exact: true }).count() === 0) throw new Error("Jaarrapport gebruikt nog geen jaar als tabelperiode");
@@ -257,7 +262,7 @@ try {
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile.png`, fullPage: true, caret: "initial" });
   await mobile.page.keyboard.press("Escape");
   await mobile.page.goto(`${baseUrl}/vaste-lasten`, { waitUntil: "domcontentloaded" });
-  await mobile.page.getByRole("heading", { level: 2, name: "Van vandaag naar het volgende inkomen" }).waitFor();
+  await mobile.page.getByRole("heading", { level: 2, name: "Betaalcyclus" }).waitFor();
   await mobile.page.getByRole("heading", { level: 2, name: "Verwachte inkomsten" }).waitFor();
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-vooruit.png`, fullPage: true, caret: "initial" });
   await mobile.page.goto(`${baseUrl}/planning?days=30`, { waitUntil: "domcontentloaded" });

@@ -22,12 +22,7 @@ const restoreTables = {
 type RestoreTable = keyof typeof restoreTables;
 type RestoreRow = Record<string, unknown>;
 
-/**
- * Budgets are no longer part of the product. Their tables still exist in the
- * database and reference categories, so they are emptied whenever categories
- * are replaced. Budget keys in older back-ups are ignored.
- */
-const LEGACY_BUDGET_TABLES = ["hidden_budget_items", "annual_budgets", "budgets"] as const;
+// Budgets are no longer part of the product; budget keys in older back-ups are ignored.
 
 export const RESTORE_SECTIONS = {
   planning: { label: "Planning en vaste lasten", tables: ["pots", "fixed_expenses", "recurring_incomes", "planned_cash_events", "forecast_event_skips"] },
@@ -223,9 +218,6 @@ export function restoreTablesForSections(sections: RestoreSection[]) {
 
 async function deleteFinanceTables(client: RestoreClient, selected: RestoreTable[]) {
   const selectedSet = new Set(selected);
-  if (selectedSet.has("categories")) {
-    for (const table of LEGACY_BUDGET_TABLES) await client.query(`delete from ${table}`);
-  }
   for (const table of ["audit_log", "report_signal_statuses", "forecast_event_skips", "planned_cash_events", "categorization_rules", "ignored_suggestions", "recurring_incomes", "fixed_expenses", "pots", "account_balance_observations", "transactions", "imports", "categories", "accounts"] as RestoreTable[]) {
     if (selectedSet.has(table)) await client.query(`delete from ${table}`);
   }
