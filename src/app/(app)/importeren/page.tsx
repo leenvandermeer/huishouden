@@ -39,7 +39,7 @@ export default async function ImportPage({ searchParams }: { searchParams?: Prom
         description={canMutate ? "Upload CSV, CAMT.053 of MT940. Bank en bestandsindeling worden zoveel mogelijk automatisch herkend." : "Je kunt eerdere imports bekijken, maar geen bestand toevoegen."}
         stats={[
           { label: "Transacties", value: transactionCount.toLocaleString("nl-NL"), detail: `Op ${importControl.accountRows.length} rekening${importControl.accountRows.length === 1 ? "" : "en"}`, lead: true },
-          { label: "Te controleren", value: String(importControl.reviewCount), detail: importControl.reviewCount ? "Categorie onzeker" : "Alles gecontroleerd", tone: importControl.reviewCount ? "risk" : undefined },
+          { label: "Zonder categorie", value: String(importControl.reviewCount), detail: importControl.reviewCount ? "Categorie nog kiezen" : "Alles heeft een categorie", tone: importControl.reviewCount ? "risk" : undefined },
           { label: "Saldo-afwijkingen", value: String(balanceIssueCount), detail: balanceIssueCount ? "Bankstand wijkt af" : "Saldi sluiten aan", tone: balanceIssueCount ? "risk" : undefined },
           { label: "Laatste import", value: lastImport ? formatDate(lastImport.importedAt) : "—", detail: lastImport ? `${lastImport.transactionCount} transacties` : "Nog geen imports" },
         ]}
@@ -65,11 +65,10 @@ export default async function ImportPage({ searchParams }: { searchParams?: Prom
               <ResultPill label="Nieuw" value={inserted ?? "0"} />
               <ResultPill label="Duplicaat" value={skipped ?? "0"} />
               <ResultPill label="Uitgesloten" value={excluded ?? "0"} />
-              <ResultPill label="Te controleren" value={review ?? "0"} />
+              <ResultPill label="Zonder categorie" value={review ?? "0"} />
               <div className="col-span-2 flex flex-wrap gap-2 sm:col-span-6">
-                <ButtonLink href="/categoriseren" variant="secondary">Controleer categorieën</ButtonLink>
+                <ButtonLink href="/transacties?mode=review" variant="secondary">Posten zonder categorie</ButtonLink>
                 <ButtonLink href="/rekeningen" variant="secondary">Controleer saldi</ButtonLink>
-                <ButtonLink href="/transacties?categoryId=geen" variant="secondary">Posten zonder categorie</ButtonLink>
               </div>
             </div>
           ) : null}
@@ -178,7 +177,7 @@ export default async function ImportPage({ searchParams }: { searchParams?: Prom
         <div className="min-w-0 border border-border bg-[var(--color-panel-strong)] p-5 md:p-6">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
             <p className={label}>Rekeningen</p>
-            <StatusBadge tone={importControl.reviewCount ? "warning" : "success"}>{importControl.reviewCount} te controleren</StatusBadge>
+            <StatusBadge tone={importControl.reviewCount ? "warning" : "success"}>{importControl.reviewCount} zonder categorie</StatusBadge>
           </div>
           <div className="grid gap-4 md:hidden">
             {importControl.accountRows.map((row) => (

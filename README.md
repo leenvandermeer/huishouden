@@ -4,10 +4,9 @@ Huishouden is een persoonlijk huishoudboekje dat overzicht geeft over je inkomst
 
 ## Wat kun je ermee?
 
-- **Dagelijks overzicht:** bekijk je saldi, beschikbare ruimte en posten die aandacht vragen.
+- **Dagelijks overzicht:** bekijk je saldi, beschikbare ruimte en transacties zonder categorie.
 - **Banktransacties:** importeer CSV, CAMT.053 of MT940, controleer de preview en voeg nieuwe transacties toe. Bestaande transacties worden herkend.
 - **Inkomsten en uitgaven:** categoriseer betalingen en bewaar regels voor terugkerende tegenpartijen.
-- **Budgetten:** plan per maand hoeveel je wilt besteden en vergelijk dat met je werkelijke uitgaven.
 - **Vaste lasten:** houd terugkerende betalingen en inkomsten bij.
 - **Sparen en vermogen:** volg betaalrekeningen, spaargeld, beleggingen en schulden.
 - **Vooruitkijken:** bekijk verwachte inkomsten en uitgaven en onderzoek het effect van een financiële keuze.

@@ -5,14 +5,13 @@ import { defaultCategories } from "./default-categories";
 import { estimateFixedExpenseDate } from "./fixed-expense-date";
 import { detectRecurringFrequency, nextPlannedIncomeDate, normalizedSupplierKey, rollDateForward } from "./recurrence";
 import { marketCategories, marketMappingRules } from "./market-mapping";
-import type { Account, AnnualBudget, Budget, CategorizationRule, CategorizationRuleScope, Category, FixedExpense, FixedExpenseCandidate, RecurringIncome, SavingsPot, Transaction } from "./types";
-import { estimateBudgetExpensesUntil } from "./forecast-budget";
+import type { Account, CategorizationRule, CategorizationRuleScope, Category, FixedExpense, FixedExpenseCandidate, RecurringIncome, SavingsPot, Transaction } from "./types";
+import { estimateVariableExpensesUntil, hasLimitedSpendingHistory } from "./forecast-variable-expenses";
 import { calculateForecastUncertaintyMargin, calculateSafeToSpend, compareForecastEvents, FINANCIAL_CONTRACT_VERSION, resolveForecastHorizon, STRUCTURAL_INCOME_CATEGORY_IDS } from "./financial-contract";
 import { estimateStatus, type ForecastConfidence, type ForecastEvidenceStatus } from "./forecast-evidence";
 import type { FinanceDataset } from "./bank-import";
 import type { ReportSignalStatusRecord, ReportSignalStatusValue } from "./report-signal-status";
 import { buildAccountBalanceHistory } from "./account-balance-history";
-import { calculateBudgetCarryover } from "./budget-rollover";
 
 export interface ImportResult {
   importId: string;
@@ -125,8 +124,7 @@ export interface DashboardCashflowForecast {
   paymentBalance: number;
   availableToSpend: number;
   scheduledExpenses: number;
-  expectedBudgetExpenses: number;
-  budgetHistoryAdjustment: number;
+  expectedVariableExpenses: number;
   explicitReservations: number;
   uncertaintyMargin: number;
   dailyAmount?: number;
@@ -771,8 +769,7 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
 
 async function getDashboardCashflowForecast(paymentBalance: number): Promise<DashboardCashflowForecast> {
   const asOf = amsterdamDateString();
-  const currentMonth = asOf.slice(0, 7);
-  const [plannedIncomeResult, fixedExpenseResult, incomeHistoryResult, budgetResult, ignoredIncomeResult, skippedEventResult, plannedExpenseResult] = await Promise.all([
+  const [plannedIncomeResult, fixedExpenseResult, incomeHistoryResult, spendingHistoryResult, ignoredIncomeResult, skippedEventResult, plannedExpenseResult] = await Promise.all([
     query<{ id: string; label: string; amount: string; frequency: FixedExpense["frequency"]; next_expected_on: string }>(
       `select id, label, amount::text, frequency, to_char(next_expected_on, 'YYYY-MM-DD') as next_expected_on
        from recurring_incomes
@@ -828,10 +825,10 @@ async function getDashboardCashflowForecast(paymentBalance: number): Promise<Das
        limit 160`,
       [STRUCTURAL_INCOME_CATEGORY_IDS],
     ),
-    query<{ planned: string | null; later_budgets: Record<string, number> | null; spent: string; historical_daily_rates: string[] }>(
+    query<{ historical_daily_rates: string[] }>(
       `with eligible as (
          select t.* from transactions t join accounts a on a.id = t.account_id
-         where a.archived_at is null and t.booked_at <= $2::date
+         where a.archived_at is null and t.booked_at <= $1::date
        ), coverage as (
          select max(first_month) as first_month from (
            select account_id, date_trunc('month', min(booked_at)) as first_month
@@ -841,28 +838,24 @@ async function getDashboardCashflowForecast(paymentBalance: number): Promise<Das
          select category_id, date_trunc('month', booked_at) as month, sum(abs(amount)) as actual
          from eligible where amount < 0 and kind <> 'interne_overboeking'
            and internal_transfer_group is null
-           and booked_at >= date_trunc('month', $2::date) - interval '6 months'
+           and booked_at >= date_trunc('month', $1::date) - interval '6 months'
+           and booked_at < date_trunc('month', $1::date)
          group by category_id, date_trunc('month', booked_at)
        )
-       select b.planned_amount::text as planned,
-         (select json_object_agg(later.month, later.planned_amount) from budgets later
-          where later.category_id = c.id and later.month > $1) as later_budgets,
-         coalesce(a.actual, 0)::text as spent,
+       select
          array(
            select (coalesce(h.actual, 0) / extract(day from m.month + interval '1 month - 1 day'))::text
-           from generate_series(date_trunc('month', $2::date) - interval '6 months',
-             date_trunc('month', $2::date) - interval '1 month', interval '1 month') as m(month)
+           from generate_series(date_trunc('month', $1::date) - interval '6 months',
+             date_trunc('month', $1::date) - interval '1 month', interval '1 month') as m(month)
            cross join coverage
            left join actuals h on h.category_id = c.id and h.month = m.month
            where m.month > coverage.first_month
            order by m.month
          ) as historical_daily_rates
        from categories c
-       left join budgets b on b.category_id = c.id and b.month = $1
-       left join actuals a on a.category_id = c.id and a.month = date_trunc('month', $2::date)
        where c.valid_to is null
          and c.kind in ('variabele_uitgave', 'reservering')`,
-      [currentMonth, asOf],
+      [asOf],
     ),
     query<{ suggestion_key: string }>("select suggestion_key from ignored_suggestions where suggestion_type = 'income_candidate'"),
     query<{ event_key: string }>("select event_key from forecast_event_skips where occurrence_date >= current_date - interval '1 day'"),
@@ -924,24 +917,18 @@ async function getDashboardCashflowForecast(paymentBalance: number): Promise<Das
     ...plannedExpenseResult.rows.map((row) => ({ id: `one_off_${row.id}`, label: row.label, amount: Number(row.amount), date: row.due_on, type: "expense" as const, estimated: false, status: "manual" as const, confidence: "high" as const, evidenceCount: 0, sourceHref: "/planning" })),
   ].filter((row) => row.date <= horizon.date && !skippedEventKeys.has(`expense:${row.id}:${row.date}`));
   const scheduledExpenses = roundMoney(expenses.reduce((sum, row) => sum + row.amount, 0));
-  const budgetRows = budgetResult.rows.map((row) => ({
-    planned: row.planned == null ? undefined : Number(row.planned),
-    plannedByMonth: Object.fromEntries(Object.entries(row.later_budgets ?? {}).map(([month, amount]) => [month, Number(amount)])),
-    spent: Number(row.spent),
-    historicalDailyRates: row.historical_daily_rates.map(Number),
-  }));
-  const expectedBudgetExpenses = estimateBudgetExpensesUntil(budgetRows, asOf, horizon.date);
-  const budgetOnlyExpenses = estimateBudgetExpensesUntil(budgetRows.map(({ planned, plannedByMonth, spent }) => ({ planned, plannedByMonth, spent })), asOf, horizon.date);
-  const budgetHistoryAdjustment = roundMoney(expectedBudgetExpenses - budgetOnlyExpenses);
+  const spendingRows = spendingHistoryResult.rows.map((row) => ({ historicalDailyRates: row.historical_daily_rates.map(Number) }));
+  const expectedVariableExpenses = estimateVariableExpensesUntil(spendingRows, asOf, horizon.date);
   const daysUntilIncome = nextIncome ? daysBetween(asOf, nextIncome.date) : undefined;
   const uncertaintyMargin = calculateForecastUncertaintyMargin({
     estimatedExpenses: expenses.filter((expense) => expense.estimated).map((expense) => ({ amount: expense.amount, confidence: expense.confidence })),
-    expectedBudgetExpenses,
+    expectedVariableExpenses,
     daysUntilHorizon: daysUntilIncome,
     incomeConfidence: nextIncome?.confidence,
     incomeStatus: nextIncome?.status,
+    limitedSpendingHistory: hasLimitedSpendingHistory(spendingRows),
   });
-  const calculation = calculateSafeToSpend({ paymentBalance, scheduledExpenses, expectedBudgetExpenses, uncertaintyMargin });
+  const calculation = calculateSafeToSpend({ paymentBalance, scheduledExpenses, expectedVariableExpenses, uncertaintyMargin });
   const availableToSpend = calculation.safeToSpend;
   const timeline: DashboardCashflowForecast["timeline"] = [
     ...expenses,
@@ -956,8 +943,7 @@ async function getDashboardCashflowForecast(paymentBalance: number): Promise<Das
     paymentBalance: roundMoney(paymentBalance),
     availableToSpend,
     scheduledExpenses,
-    expectedBudgetExpenses,
-    budgetHistoryAdjustment,
+    expectedVariableExpenses,
     explicitReservations: calculation.explicitReservations,
     uncertaintyMargin: calculation.uncertaintyMargin,
     dailyAmount: daysUntilIncome == null ? undefined : roundMoney(Math.max(availableToSpend, 0) / Math.max(daysUntilIncome, 1)),
@@ -1277,17 +1263,22 @@ export async function exportTransactionsFromDatabase(filters: TransactionSearchF
   return result.rows.map(mapTransaction);
 }
 
+/**
+ * The single definition of "needs attention": a transaction without a category.
+ * Every categorised transaction (also a deliberate "Overig", with or without an
+ * applied rule) is handled. Internal transfers never need a category.
+ */
+export function needsCategorySql(alias?: string) {
+  const column = (name: string) => (alias ? `${alias}.${name}` : name);
+  return `(${column("category_id")} is null and ${column("kind")} <> 'interne_overboeking')`;
+}
+
 export async function getCategoryReviewTransactions(limit = 100, search?: string) {
   const pattern = search?.trim() ? `%${search.trim().toLowerCase()}%` : undefined;
   const result = await query<TransactionRow>(
     `select id, account_id, to_char(booked_at, 'YYYY-MM-DD') as booked_at, counterparty, counter_account, description, amount, category_id, kind, internal_transfer_group, rule_applied
      from transactions
-     where kind <> 'interne_overboeking'
-       and (
-         category_id is null
-         or category_id in ('overig', 'overig-inkomen')
-         or rule_applied is null
-       )
+     where ${needsCategorySql()}
        and (
          $2::text is null
          or lower(concat_ws(' ', counterparty, counter_account, description)) like $2
@@ -1306,12 +1297,7 @@ export async function getCategoryReviewBatches(limit = 8) {
        count(*)::text as count,
        sum(abs(amount))::text as amount
      from transactions
-     where kind <> 'interne_overboeking'
-       and (
-         category_id is null
-         or category_id in ('overig', 'overig-inkomen')
-         or rule_applied is null
-       )
+     where ${needsCategorySql()}
      group by coalesce(nullif(counterparty, ''), 'Onbekend')
      order by count(*) desc, sum(abs(amount)) desc
      limit $1`,
@@ -1324,12 +1310,7 @@ export async function getCategoryReviewCount() {
   const result = await query<{ count: string }>(
     `select count(*)::text as count
      from transactions
-     where kind <> 'interne_overboeking'
-       and (
-         category_id is null
-         or category_id in ('overig', 'overig-inkomen')
-         or rule_applied is null
-       )`,
+     where ${needsCategorySql()}`,
   );
   return Number(result.rows[0]?.count ?? 0);
 }
@@ -1597,114 +1578,6 @@ export async function getSavingsAccountFlowFromDatabase(limit = 80): Promise<Sav
   };
 }
 
-export async function getBudgetsFromDatabase(month?: string): Promise<Budget[]> {
-  const result = await query<BudgetRow>(
-    `with selected_month as (
-       select coalesce($1::text, (select to_char(max(booked_at), 'YYYY-MM') from transactions), to_char(current_date, 'YYYY-MM')) as month
-     ),
-     actuals as (
-       select
-         to_char(t.booked_at, 'YYYY-MM') as month,
-         coalesce(t.category_id, 'geen') as category_id,
-         sum(abs(t.amount)) as actual_amount
-       from transactions t
-       join selected_month sm
-         on t.booked_at >= (sm.month || '-01')::date
-        and t.booked_at < (sm.month || '-01')::date + interval '1 month'
-       left join categories c on c.id = t.category_id
-       where t.amount < 0
-         and t.kind <> 'interne_overboeking'
-         and t.category_id is distinct from 'sparen'
-         and t.category_id is distinct from 'potje-opname'
-         and t.category_id is distinct from 'ontsparen'
-         and t.category_id is distinct from 'beleggen'
-         and (t.category_id is null or c.kind in ('vaste_last', 'variabele_uitgave', 'reservering'))
-       group by to_char(t.booked_at, 'YYYY-MM'), coalesce(t.category_id, 'geen')
-     ),
-     previous_actuals as (
-       select coalesce(t.category_id, 'geen') as category_id, sum(abs(t.amount)) as actual_amount
-       from transactions t
-       join selected_month sm
-         on t.booked_at >= (sm.month || '-01')::date - interval '1 month'
-        and t.booked_at < (sm.month || '-01')::date
-       left join categories c on c.id = t.category_id
-       where t.amount < 0
-         and t.kind <> 'interne_overboeking'
-         and t.category_id is distinct from 'sparen'
-         and t.category_id is distinct from 'potje-opname'
-         and t.category_id is distinct from 'ontsparen'
-         and t.category_id is distinct from 'beleggen'
-         and (t.category_id is null or c.kind in ('vaste_last', 'variabele_uitgave', 'reservering'))
-       group by coalesce(t.category_id, 'geen')
-     )
-     select
-       b.id,
-       b.month,
-       b.category_id,
-       b.planned_amount,
-       previous.planned_amount as previous_planned_amount,
-       pa.actual_amount as previous_actual_amount,
-       coalesce(a.actual_amount, 0) as actual_amount,
-       b.rollover,
-       b.note,
-       b.exception_accepted
-     from budgets b
-     join selected_month sm on sm.month = b.month
-     left join actuals a on a.month = b.month and a.category_id = b.category_id
-     left join budgets previous
-       on previous.month = to_char((sm.month || '-01')::date - interval '1 month', 'YYYY-MM')
-      and previous.category_id = b.category_id
-      and previous.rollover
-     left join previous_actuals pa on pa.category_id = b.category_id
-     order by b.planned_amount desc, actual_amount desc, b.category_id`,
-    [month ?? null],
-  );
-  return result.rows.map((row) => {
-    const basePlanned = Number(row.planned_amount);
-    const carriedAmount = calculateBudgetCarryover(row.previous_planned_amount == null ? undefined : {
-      planned: Number(row.previous_planned_amount),
-      actual: Number(row.previous_actual_amount ?? 0),
-      rollover: true,
-    });
-    return {
-      id: row.id,
-      month: row.month,
-      categoryId: row.category_id,
-      planned: roundMoney(basePlanned + carriedAmount),
-      basePlanned,
-      carriedAmount,
-      actual: Number(row.actual_amount),
-      rollover: row.rollover,
-      note: row.note ?? undefined,
-      exceptionAccepted: row.exception_accepted,
-    };
-  });
-}
-
-export async function getAnnualBudgetsFromDatabase(year: number): Promise<AnnualBudget[]> {
-  const result = await query<AnnualBudgetRow>(
-    `select ab.id, ab.year, ab.category_id, ab.planned_amount,
-            coalesce(sum(abs(t.amount)) filter (
-              where t.amount < 0
-                and t.kind <> 'interne_overboeking'
-                and t.category_id is distinct from 'sparen'
-                and t.category_id is distinct from 'potje-opname'
-                and t.category_id is distinct from 'ontsparen'
-                and t.category_id is distinct from 'beleggen'
-            ), 0) as actual_amount
-     from annual_budgets ab
-     left join transactions t
-       on t.category_id = ab.category_id
-      and t.booked_at >= make_date(ab.year, 1, 1)
-      and t.booked_at < make_date(ab.year + 1, 1, 1)
-     where ab.year = $1
-     group by ab.id, ab.year, ab.category_id, ab.planned_amount
-     order by ab.planned_amount desc, ab.category_id`,
-    [year],
-  );
-  return result.rows.map((row) => ({ id: row.id, year: row.year, categoryId: row.category_id, planned: Number(row.planned_amount), actual: Number(row.actual_amount) }));
-}
-
 export async function updateTransactionCategory(transactionId: string, categoryId: string, ruleOptions?: { saveRule?: boolean; rulePattern?: string; ruleScope?: CategorizationRuleScope }) {
   const pool = getPool();
   const client = await pool.connect();
@@ -1950,119 +1823,6 @@ export async function createAccountRecord(input: {
     );
   }
   return accountId;
-}
-
-export async function upsertBudget(input: { month: string; categoryId: string; planned: number; rollover: boolean; note?: string | null; exceptionAccepted?: boolean; metadataProvided?: boolean }) {
-  const pool = getPool();
-  const client = await pool.connect();
-  try {
-    await client.query("begin");
-    await client.query("delete from hidden_budget_items where month = $1 and category_id = $2", [input.month, input.categoryId]);
-    await client.query(
-      `insert into budgets (id, month, category_id, planned_amount, rollover, note, exception_accepted)
-       values ($1, $2, $3, $4, $5, $6, $7)
-       on conflict (month, category_id)
-       do update set planned_amount = excluded.planned_amount,
-                     rollover = excluded.rollover,
-                     note = case when $8 then excluded.note else budgets.note end,
-                     exception_accepted = case when $8 then excluded.exception_accepted else budgets.exception_accepted end`,
-      [stableId("budget", `${input.month}|${input.categoryId}`), input.month, input.categoryId, input.planned, input.rollover, input.note || null, input.exceptionAccepted ?? false, input.metadataProvided ?? false],
-    );
-    await client.query("commit");
-  } catch (error) {
-    await client.query("rollback");
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-export async function upsertAnnualBudget(input: { year: number; categoryId: string; planned: number }) {
-  await query(
-    `insert into annual_budgets (id, year, category_id, planned_amount)
-     values ($1, $2, $3, $4)
-     on conflict (year, category_id)
-     do update set planned_amount = excluded.planned_amount, updated_at = now()`,
-    [stableId("annual_budget", `${input.year}|${input.categoryId}`), input.year, input.categoryId, input.planned],
-  );
-}
-
-export async function deleteAnnualBudgetRecord(input: { year: number; categoryId: string }) {
-  await query("delete from annual_budgets where year = $1 and category_id = $2", [input.year, input.categoryId]);
-}
-
-export async function upsertBudgetPlan(inputs: Array<{ month: string; categoryId: string; planned: number; rollover: boolean }>) {
-  if (!inputs.length) return 0;
-  const pool = getPool();
-  const client = await pool.connect();
-  try {
-    await client.query("begin");
-    for (const input of inputs) {
-      await client.query("delete from hidden_budget_items where month = $1 and category_id = $2", [input.month, input.categoryId]);
-      await client.query(
-        `insert into budgets (id, month, category_id, planned_amount, rollover)
-         values ($1, $2, $3, $4, $5)
-         on conflict (month, category_id)
-         do update set planned_amount = excluded.planned_amount, rollover = excluded.rollover`,
-        [stableId("budget", `${input.month}|${input.categoryId}`), input.month, input.categoryId, input.planned, input.rollover],
-      );
-    }
-    await client.query("commit");
-    return inputs.length;
-  } catch (error) {
-    await client.query("rollback");
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-export async function deleteBudgetRecord(input: { month: string; categoryId: string }) {
-  const pool = getPool();
-  const client = await pool.connect();
-  try {
-    await client.query("begin");
-    await client.query("delete from budgets where month = $1 and category_id = $2", [input.month, input.categoryId]);
-    await client.query(
-      `insert into hidden_budget_items (month, category_id)
-       values ($1, $2)
-       on conflict (month, category_id) do update set created_at = now()`,
-      [input.month, input.categoryId],
-    );
-    await client.query("commit");
-  } catch (error) {
-    await client.query("rollback");
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-export async function copyBudgetPlan(input: { sourceMonth: string; targetMonth: string }) {
-  const result = await query<{ category_id: string }>(
-    `insert into budgets (id, month, category_id, planned_amount, actual_amount, rollover)
-     select
-       'budget_' || md5($2 || '|' || category_id),
-       $2,
-       category_id,
-       planned_amount,
-       0,
-       rollover
-     from budgets
-     join categories on categories.id = budgets.category_id
-     where budgets.month = $1
-       and planned_amount > 0
-       and categories.valid_to is null
-     on conflict (month, category_id)
-     do update set planned_amount = excluded.planned_amount,
-                   rollover = excluded.rollover
-     where budgets.planned_amount is distinct from excluded.planned_amount
-        or budgets.rollover is distinct from excluded.rollover
-     returning category_id`,
-    [input.sourceMonth, input.targetMonth],
-  );
-
-  return { copied: result.rowCount ?? 0 };
 }
 
 export async function upsertPot(input: { id?: string; accountId?: string; name: string; targetAmount?: number; currentAmount?: number; targetDate?: string; monthlyReservation?: number }) {
@@ -3183,6 +2943,8 @@ export async function archiveCategory(categoryId: string) {
        c.name,
        (select count(*) from transactions where category_id = c.id)
        + (select count(*) from budgets where category_id = c.id)
+       + (select count(*) from annual_budgets where category_id = c.id)
+       + (select count(*) from hidden_budget_items where category_id = c.id)
        + (select count(*) from fixed_expenses where category_id = c.id)
        + (select count(*) from categorization_rules where category_id = c.id)
        + (select count(*) from categories child where child.parent = c.name and child.valid_to is null) as total
@@ -3884,27 +3646,6 @@ interface ImportRow {
   account_count: number;
 }
 
-interface BudgetRow {
-  id: string;
-  month: string;
-  category_id: string;
-  planned_amount: string;
-  previous_planned_amount: string | null;
-  previous_actual_amount: string | null;
-  actual_amount: string;
-  rollover: boolean;
-  note: string | null;
-  exception_accepted: boolean;
-}
-
-interface AnnualBudgetRow {
-  id: string;
-  year: number;
-  category_id: string;
-  planned_amount: string;
-  actual_amount: string;
-}
-
 interface PotRow {
   id: string;
   account_id: string | null;
@@ -4207,7 +3948,7 @@ function buildTransactionWhere(filters: TransactionSearchFilters) {
     conditions.push(`lower(concat_ws(' ', t.counterparty, t.counter_account, t.description, a.name, c.name, t.amount::text)) like ${placeholder}`);
   }
 
-  if (filters.month && /^\d{4}-\d{2}$/.test(filters.month)) {
+  if (filters.month && /^\d{4}-(0[1-9]|1[0-2])$/.test(filters.month)) {
     const start = `${filters.month}-01`;
     const end = nextMonthStart(filters.month);
     conditions.push(`t.booked_at >= ${add(start)}::date`);
@@ -4239,8 +3980,7 @@ function buildTransactionWhere(filters: TransactionSearchFilters) {
   if (filters.maxAmount != null) conditions.push(`abs(t.amount) <= ${add(filters.maxAmount)}`);
 
   if (filters.review) {
-    conditions.push("t.kind <> 'interne_overboeking'");
-    conditions.push("(t.category_id is null or t.category_id in ('overig', 'overig-inkomen') or t.rule_applied is null)");
+    conditions.push(needsCategorySql("t"));
   }
 
   if (filters.pattern === "terugkerend") conditions.push("recurrence.evidence_count >= 2");
@@ -4327,60 +4067,4 @@ function nextMonthStart(month: string) {
   const monthNumber = Number(month.slice(5, 7));
   const next = monthNumber === 12 ? { year: year + 1, month: 1 } : { year, month: monthNumber + 1 };
   return `${next.year}-${String(next.month).padStart(2, "0")}-01`;
-}
-
-export interface SavedFilter {
-  id: string;
-  name: string;
-  filters: Record<string, string>;
-  createdAt: string;
-}
-
-export type TransactionOptionalColumn = "account" | "counterAccount" | "status" | "correction";
-export const DEFAULT_TRANSACTION_COLUMNS: TransactionOptionalColumn[] = ["account", "counterAccount", "status", "correction"];
-
-export async function getTransactionColumnsFromDatabase(userId: string): Promise<TransactionOptionalColumn[]> {
-  const result = await query<{ transaction_columns: unknown }>("select transaction_columns from user_ui_preferences where user_id = $1", [userId]);
-  const value = result.rows[0]?.transaction_columns;
-  if (!Array.isArray(value)) return DEFAULT_TRANSACTION_COLUMNS;
-  return value.filter((column): column is TransactionOptionalColumn => DEFAULT_TRANSACTION_COLUMNS.includes(column as TransactionOptionalColumn));
-}
-
-export async function saveTransactionColumnsToDatabase(userId: string, columns: TransactionOptionalColumn[]) {
-  await query(
-    `insert into user_ui_preferences (user_id, transaction_columns)
-     values ($1, $2::jsonb)
-     on conflict (user_id) do update set transaction_columns = excluded.transaction_columns, updated_at = now()`,
-    [userId, JSON.stringify(columns)],
-  );
-}
-
-export async function getSavedFiltersFromDatabase(userId: string): Promise<SavedFilter[]> {
-  const result = await query<{ id: string; name: string; filters: Record<string, string>; created_at: Date | string }>(
-    `SELECT id, name, filters, created_at FROM saved_filters WHERE user_id = $1 ORDER BY created_at DESC`,
-    [userId],
-  );
-  if (!result?.rows) return [];
-  return result.rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    filters: row.filters,
-    createdAt: String(row.created_at),
-  }));
-}
-
-export async function saveFilterToDatabase(input: { userId: string; name: string; filters: Record<string, string> }): Promise<string> {
-  const id = `filter_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-  await query(
-    `INSERT INTO saved_filters (id, user_id, name, filters) VALUES ($1, $2, $3, $4)`,
-    [id, input.userId, input.name, JSON.stringify(input.filters)],
-  );
-  return id;
-}
-
-export async function deleteSavedFilter(input: { filterId: string; userId: string }): Promise<void> {
-  await query(
-    `DELETE FROM saved_filters WHERE id = $1 AND user_id = $2`,
-    [input.filterId, input.userId],
-  );
 }

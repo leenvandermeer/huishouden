@@ -5,7 +5,6 @@ export * from "./form-controls";
 export * from "./page-header";
 export * from "./password-input";
 export * from "./period-pager";
-export * from "./quick-actions";
 export * from "./skeleton";
 export * from "./stats-strip";
 export * from "./status-badge";

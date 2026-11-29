@@ -446,8 +446,7 @@ body {
 }
 
 .today-observation p,
-.brand-summary-hero strong + p,
-.budget-week__explain {
+.brand-summary-hero strong + p {
   font-family: var(--font-serif-house);
 }
 
@@ -514,8 +513,7 @@ body {
 
 /* ---------- display figures: light weight, as the Oceanco stats strips ---------- */
 .app-main .money-value[class*="text-[clamp"],
-.app-main [class*="text-4xl"],
-.budget-week__main h2 {
+.app-main [class*="text-4xl"] {
   font-weight: 200;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
@@ -530,26 +528,8 @@ body {
   box-shadow: none;
 }
 
-.brand-summary-hero strong + p,
-.budget-week__explain {
+.brand-summary-hero strong + p {
   font-family: var(--font-serif-house);
-}
-
-.budget-week {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-panel-strong);
-  box-shadow: none;
-}
-
-.budget-week__main p {
-  font-size: 0.62rem;
-  font-weight: 500;
-  letter-spacing: 0.22em;
-}
-
-.budget-week__icon {
-  border-radius: 0;
 }
 
 /* ---------- labels and card figures ----------

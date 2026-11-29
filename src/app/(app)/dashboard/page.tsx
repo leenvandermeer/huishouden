@@ -5,8 +5,8 @@ import { PrivacyToggle } from "@/components/layout/privacy-toggle";
 import { StatsStrip, StatusBadge } from "@/components/ui";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { getDashboardSummaryFromDatabase, type DashboardCashflowForecast } from "@/modules/finance/repository";
-import { getBudgets, getFinanceDataset } from "@/modules/finance/data-source";
-import { getDailyMoneyInsight } from "@/modules/finance/budget-guidance";
+import { getFinanceDataset } from "@/modules/finance/data-source";
+import { getDailyMoneyInsight } from "@/modules/finance/daily-insight";
 import { FINANCIAL_TERMS } from "@/modules/finance/financial-contract";
 import { FORECAST_STATUS_LABELS, forecastStatusTone } from "@/modules/finance/forecast-evidence";
 import { requireUser } from "@/modules/auth/service";
@@ -16,8 +16,7 @@ export default async function DashboardPage() {
   const [dashboard, dataset, user] = await Promise.all([getDashboardSummaryFromDatabase(), getFinanceDataset(), requireUser()]);
   const forecast = dashboard.cashflowForecast;
   const currentMonth = forecast.asOf.slice(0, 7);
-  const budgets = await getBudgets(currentMonth);
-  const insight = getDailyMoneyInsight({ transactions: dataset.transactions, categories: dataset.categories, budgets, month: currentMonth, forecast, reviewCount: dashboard.reviewCount });
+  const insight = getDailyMoneyInsight({ transactions: dataset.transactions, categories: dataset.categories, month: currentMonth, forecast, reviewCount: dashboard.reviewCount });
   const expenses = forecast.timeline.filter((item) => item.type === "expense");
   const availableIsPositive = forecast.availableToSpend >= 0;
   const horizon = forecast.nextIncome ? `${forecast.nextIncome.label} op ${formatCompactDate(forecast.nextIncome.date)}` : "het einde van de maand";
@@ -42,7 +41,7 @@ export default async function DashboardPage() {
           items={[
             { label: "Veilig te besteden", value: formatCurrency(forecast.availableToSpend), detail: `tot ${horizon}`, lead: true, tone: availableIsPositive ? undefined : "risk" },
             { label: "Per dag", value: forecast.dailyAmount != null ? formatCurrency(forecast.dailyAmount) : "—", detail: forecast.daysUntilIncome != null ? `${forecast.daysUntilIncome} ${forecast.daysUntilIncome === 1 ? "dag" : "dagen"} tot inkomen` : "geen inkomen gepland" },
-            { label: "Verwachte uitgaven", value: formatCurrency(forecast.expectedBudgetExpenses), detail: "tot inkomen" },
+            { label: "Verwachte uitgaven", value: formatCurrency(forecast.expectedVariableExpenses), detail: "tot inkomen" },
             ...(forecast.nextIncome ? [{ label: "Volgend inkomen", value: `+${formatCurrency(forecast.nextIncome.amount)}`, detail: formatCompactDate(forecast.nextIncome.date) }] : []),
           ]}
         />
@@ -72,7 +71,7 @@ export default async function DashboardPage() {
         <dl>
           <BreakdownRow label={FINANCIAL_TERMS.bankBalance.label} value={forecast.paymentBalance} href="/vermogen" />
           <BreakdownRow label={FINANCIAL_TERMS.scheduledExpenses.label} value={-forecast.scheduledExpenses} />
-          <BreakdownRow label={FINANCIAL_TERMS.expectedBudgetExpenses.label} value={-forecast.expectedBudgetExpenses} hint="Budgettempo of hoger historisch uitgaventempo; ook na budgetoverschrijding" />
+          <BreakdownRow label={FINANCIAL_TERMS.expectedVariableExpenses.label} value={-forecast.expectedVariableExpenses} hint="Op basis van je gemiddelde uitgaventempo" />
           {forecast.explicitReservations > 0 ? <BreakdownRow label={FINANCIAL_TERMS.explicitReservations.label} value={-forecast.explicitReservations} /> : null}
           {forecast.uncertaintyMargin > 0 ? <BreakdownRow label={FINANCIAL_TERMS.uncertaintyMargin.label} value={-forecast.uncertaintyMargin} hint="Voor onzekere datums en wisselend of afwijkend inkomen" /> : null}
           <BreakdownRow label={FINANCIAL_TERMS.safeToSpend.label} value={forecast.availableToSpend} strong />
@@ -91,9 +90,8 @@ export default async function DashboardPage() {
               <div className="mt-2 flex items-center justify-between gap-2"><span className="font-semibold">{formatCurrency(forecast.scheduledExpenses)}</span><Link href="/vaste-lasten" className="text-brand hover:underline">Bekijk bronnen</Link></div>
             </article>
             <article className="rounded-xl border border-border bg-white p-3 text-xs">
-              <div className="flex items-start justify-between gap-2"><span><strong className="block text-brand">Maandbudgetten</strong><small className="mt-1 block text-[var(--color-text-muted)]">Budgettempo en uitgavenhistorie tot {formatDate(forecast.horizon.date)}</small></span><StatusBadge tone="info">Berekend</StatusBadge></div>
-              <div className="mt-2 flex items-center justify-between gap-2"><span className="font-semibold">{formatCurrency(forecast.expectedBudgetExpenses)}</span><Link href={`/budgetten?month=${currentMonth}`} className="text-brand hover:underline">Bekijk budgetten</Link></div>
-              {forecast.budgetHistoryAdjustment > 0 ? <p className="mt-2 text-[var(--color-text-muted)]">Inclusief {formatCurrency(forecast.budgetHistoryAdjustment)} extra omdat je historische uitgaventempo hoger ligt.</p> : null}
+              <div className="flex items-start justify-between gap-2"><span><strong className="block text-brand">Dagelijkse uitgaven</strong><small className="mt-1 block text-[var(--color-text-muted)]">Uitgaventempo laatste maanden tot {formatDate(forecast.horizon.date)}</small></span><StatusBadge tone="info">Berekend</StatusBadge></div>
+              <div className="mt-2 flex items-center justify-between gap-2"><span className="font-semibold">{formatCurrency(forecast.expectedVariableExpenses)}</span><Link href="/transacties?kind=uitgaven" className="text-brand hover:underline">Bekijk uitgaven</Link></div>
             </article>
           </div>
         </div>

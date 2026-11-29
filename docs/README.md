@@ -1,10 +1,10 @@
 # Documentatie Huishouden
 
-Huishouden helpt één huishouden inkomsten, uitgaven, budgetten en vermogen bij te houden. De documentatie beschrijft het product, de berekeningen en het zelfstandig beheren van een installatie.
+Huishouden helpt één huishouden inkomsten, uitgaven en vermogen bij te houden. De documentatie beschrijft het product, de berekeningen en het zelfstandig beheren van een installatie.
 
 | Document | Voor wie en waarvoor |
 | --- | --- |
-| [Gebruikershandleiding](gebruikershandleiding.md) | Bankbestanden toevoegen, categoriseren, budgetteren en rapportages bekijken |
+| [Gebruikershandleiding](gebruikershandleiding.md) | Bankbestanden toevoegen, categoriseren en rapportages bekijken |
 | [Business requirements](business-requirements.md) | Productafspraken, businessregels en uitbreidingswensen |
 | [Installatie en beheer](installatie-en-beheer.md) | Lokale inrichting, configuratie, Git-deploy en rollback |
 | [Architectuur](architecture.md) | Applicatielagen, gegevensmodel en verwerkingsstromen |

@@ -9,7 +9,7 @@ interface MoneyRunwayProps {
 export function MoneyRunway({ forecast, compact = false }: MoneyRunwayProps) {
   const endDate = forecast.horizon.date;
   const totalDays = Math.max(daysBetween(forecast.asOf, endDate), 1);
-  const startBalance = forecast.paymentBalance - forecast.expectedBudgetExpenses - forecast.explicitReservations - forecast.uncertaintyMargin;
+  const startBalance = forecast.paymentBalance - forecast.expectedVariableExpenses - forecast.explicitReservations - forecast.uncertaintyMargin;
   const points = [
     { x: 40, balance: startBalance, type: "start" as const, label: "Vandaag", date: forecast.asOf },
     ...forecast.timeline.map((item, index) => ({

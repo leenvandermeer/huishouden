@@ -1,5 +1,5 @@
 /** Version of the shared financial definitions and equations used by UI and exports. */
-export const FINANCIAL_CONTRACT_VERSION = "1.2.0";
+export const FINANCIAL_CONTRACT_VERSION = "2.0.0";
 
 export const FINANCIAL_TERMS = {
   bankBalance: {
@@ -10,9 +10,9 @@ export const FINANCIAL_TERMS = {
     label: "Vaste lasten vóór inkomen",
     definition: "Verwachte vaste afschrijvingen vanaf de peildatum tot vóór de gekozen horizon.",
   },
-  expectedBudgetExpenses: {
+  expectedVariableExpenses: {
     label: "Verwachte uitgaven vóór inkomen",
-    definition: "Verwachte variabele uitgaven op basis van het dagelijkse budgettempo en, bij voldoende historie, het historische uitgaventempo.",
+    definition: "Verwachte dagelijkse uitgaven tot de horizon op basis van de mediaan van het historische dagtempo per variabele categorie over de laatste zes volledige maanden.",
   },
   explicitReservations: {
     label: "Bewuste reserveringen",
@@ -20,7 +20,7 @@ export const FINANCIAL_TERMS = {
   },
   uncertaintyMargin: {
     label: "Onzekerheidsbuffer",
-    definition: "Voorzichtige marge voor geschatte datums en bronnen met beperkte historische zekerheid.",
+    definition: "Voorzichtige marge voor geschatte datums, bronnen met beperkte historische zekerheid en een uitgaventempo op minder dan drie maanden historie.",
   },
   safeToSpend: {
     label: "Veilig te besteden",
@@ -35,7 +35,7 @@ export const INVESTMENT_CATEGORY_IDS = ["beleggen"] as const;
 export interface SafeToSpendInput {
   paymentBalance: number;
   scheduledExpenses: number;
-  expectedBudgetExpenses: number;
+  expectedVariableExpenses: number;
   explicitReservations?: number;
   uncertaintyMargin?: number;
 }
@@ -44,7 +44,7 @@ export interface SafeToSpendCalculation {
   contractVersion: typeof FINANCIAL_CONTRACT_VERSION;
   paymentBalance: number;
   scheduledExpenses: number;
-  expectedBudgetExpenses: number;
+  expectedVariableExpenses: number;
   explicitReservations: number;
   uncertaintyMargin: number;
   safeToSpend: number;
@@ -53,16 +53,16 @@ export interface SafeToSpendCalculation {
 export function calculateSafeToSpend(input: SafeToSpendInput): SafeToSpendCalculation {
   const paymentBalance = roundMoney(input.paymentBalance);
   const scheduledExpenses = positiveMoney(input.scheduledExpenses);
-  const expectedBudgetExpenses = positiveMoney(input.expectedBudgetExpenses);
+  const expectedVariableExpenses = positiveMoney(input.expectedVariableExpenses);
   const explicitReservations = positiveMoney(input.explicitReservations ?? 0);
   const uncertaintyMargin = positiveMoney(input.uncertaintyMargin ?? 0);
-  const safeToSpend = roundMoney(paymentBalance - scheduledExpenses - expectedBudgetExpenses - explicitReservations - uncertaintyMargin);
+  const safeToSpend = roundMoney(paymentBalance - scheduledExpenses - expectedVariableExpenses - explicitReservations - uncertaintyMargin);
 
   return {
     contractVersion: FINANCIAL_CONTRACT_VERSION,
     paymentBalance,
     scheduledExpenses,
-    expectedBudgetExpenses,
+    expectedVariableExpenses,
     explicitReservations,
     uncertaintyMargin,
     safeToSpend,
@@ -71,19 +71,22 @@ export function calculateSafeToSpend(input: SafeToSpendInput): SafeToSpendCalcul
 
 export function calculateForecastUncertaintyMargin(input: {
   estimatedExpenses: Array<{ amount: number; confidence: "high" | "medium" | "low" }>;
-  expectedBudgetExpenses: number;
+  expectedVariableExpenses: number;
   daysUntilHorizon?: number;
   incomeConfidence?: "high" | "medium" | "low";
   incomeStatus?: "manual" | "strong_estimate" | "provisional_estimate" | "deviation";
+  /** True when the spending tempo is based on fewer than three complete months. */
+  limitedSpendingHistory?: boolean;
 }) {
   const expenseMargin = input.estimatedExpenses.reduce((sum, expense) => {
     const factor = expense.confidence === "low" ? 0.1 : expense.confidence === "medium" ? 0.05 : 0;
     return sum + Math.max(expense.amount, 0) * factor;
   }, 0);
   const days = Math.max(input.daysUntilHorizon ?? 0, 1);
-  const dailyExpected = Math.max(input.expectedBudgetExpenses, 0) / days;
+  const dailyExpected = Math.max(input.expectedVariableExpenses, 0) / days;
   const incomeDays = input.incomeStatus === "deviation" || input.incomeConfidence === "low" ? 2 : input.incomeConfidence === "medium" ? 1 : 0;
-  return roundMoney(expenseMargin + dailyExpected * incomeDays);
+  const historyMargin = input.limitedSpendingHistory ? Math.max(input.expectedVariableExpenses, 0) * 0.1 : 0;
+  return roundMoney(expenseMargin + dailyExpected * incomeDays + historyMargin);
 }
 
 export function compareForecastEvents(

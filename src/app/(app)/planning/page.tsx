@@ -1,30 +1,21 @@
 import Link from "next/link";
 import { ArrowDown, ArrowUp, CalendarPlus, Download, FlaskConical } from "lucide-react";
 import { Button, ButtonLink, FieldLabel, Input, PageHeader, Select, StatusBadge, SubmitButton } from "@/components/ui";
-import { CashflowBudgetBridge } from "@/components/finance/cashflow-budget-bridge";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { requireUser } from "@/modules/auth/service";
 import { makeForecastEventOneOff, removeOneOffCashEvent, saveOneOffCashEvent, skipOneForecastOccurrence, undoSkippedForecastOccurrence } from "@/modules/finance/actions";
-import { getBudgets, getFinanceDataset } from "@/modules/finance/data-source";
-import { buildCashflowBudgetAdvice } from "@/modules/finance/cashflow-budget-advice";
 import { FORECAST_STATUS_LABELS, forecastStatusTone } from "@/modules/finance/forecast-evidence";
 import { getForwardPlanningFromDatabase } from "@/modules/finance/forward-planning-service";
-import { getCashflowByMonth } from "@/modules/finance/reporting";
 
 export default async function PlanningPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const params = (await searchParams) ?? {};
   const horizonDays = parseHorizon(Array.isArray(params.days) ? params.days[0] : params.days);
-  const month = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit" }).format(new Date());
-  const [user, planning, budgets, dataset] = await Promise.all([
+  const [user, planning] = await Promise.all([
     requireUser(),
     getForwardPlanningFromDatabase(horizonDays),
-    getBudgets(month),
-    getFinanceDataset(),
   ]);
   const { model, accounts, skippedEvents } = planning;
   const canMutate = user.role !== "readonly";
-  const selectedCashflow = getCashflowByMonth(dataset.transactions).find((row) => row.month === month);
-  const cashflowAdvice = buildCashflowBudgetAdvice({ historicalNet: selectedCashflow?.spendableNet, planning: model, budgets, categories: dataset.categories });
 
   return (
     <div className="planning-home">
@@ -49,7 +40,9 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
         }
       />
 
-      <CashflowBudgetBridge advice={cashflowAdvice} />
+      <p className="mb-6 max-w-3xl text-xs leading-5 text-[var(--color-text-muted)]">
+        De verwachte ruimte is gebaseerd op je vaste en geplande posten. Dagelijkse uitgaven zoals boodschappen zijn hier niet in meegerekend; die zie je terug in Veilig te besteden op Vandaag.
+      </p>
 
       {canMutate ? (
         <details className="planning-editor mb-8 border border-border bg-[var(--color-panel-strong)]">

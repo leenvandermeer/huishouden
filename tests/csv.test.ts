@@ -50,7 +50,7 @@ test("gefilterde transactie-export bewaart filters, sortering en bronvelden", ()
     categories: [{ id: "eten", name: "Eten", kind: "variabele_uitgave" }],
     transactions: [{ id: "t", date: "2026-09-20", accountId: "a", accountName: "Betaalrekening", counterparty: "=Onveilig", description: "+formule", amount: -12.34, categoryId: "eten", kind: "variabele_uitgave", recurrencePattern: "afwijking", recurrenceConfidence: "high", recurrenceEvidenceCount: 6 }],
   });
-  assert.match(csv, /"# csv_product_version";"1.0"/);
+  assert.match(csv, /"# csv_product_version";"1.1"/);
   assert.match(csv, /sortBy/);
   assert.match(csv, /"'\=Onveilig"/);
   assert.match(csv, /-12,34/);
@@ -61,14 +61,13 @@ test("gefilterde transactie-export bewaart filters, sortering en bronvelden", ()
 
 test("Vandaag-CSV reconcileert exact met veilig te besteden", () => {
   const forecast: DashboardCashflowForecast = {
-    calculationVersion: "1.2.0",
+    calculationVersion: "2.0.0",
     asOf: "2026-09-21",
     horizon: { date: "2026-09-24", reason: "next_income" },
     state: "estimated",
     paymentBalance: 684.74,
     scheduledExpenses: 110.09,
-    expectedBudgetExpenses: 178,
-    budgetHistoryAdjustment: 0,
+    expectedVariableExpenses: 178,
     explicitReservations: 0,
     uncertaintyMargin: 5,
     availableToSpend: 391.65,
@@ -78,7 +77,9 @@ test("Vandaag-CSV reconcileert exact met veilig te besteden", () => {
   };
   const csv = toTodayCalculationCsv(forecast, "2026-09-21T12:00:00.000Z");
   assert.match(csv, /"Veilig te besteden";391,65/);
-  assert.equal(forecast.paymentBalance - forecast.scheduledExpenses - forecast.expectedBudgetExpenses - forecast.explicitReservations - forecast.uncertaintyMargin, forecast.availableToSpend);
+  assert.match(csv, /"spending_history"/);
+  assert.doesNotMatch(csv, /budget/);
+  assert.equal(forecast.paymentBalance - forecast.scheduledExpenses - forecast.expectedVariableExpenses - forecast.explicitReservations - forecast.uncertaintyMargin, forecast.availableToSpend);
 });
 
 test("Vooruit-CSV sorteert uitgaven vóór inkomen op dezelfde dag", () => {

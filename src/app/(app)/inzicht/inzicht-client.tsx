@@ -18,14 +18,13 @@ import { formatCurrency, formatMonthLabel, formatShortMonth } from "@/lib/format
 import type { BalanceForecastData } from "@/modules/finance/balance-forecast";
 import type { FinancialHealthData } from "@/modules/finance/health-score";
 import type { DashboardInsight } from "@/modules/finance/repository";
-import type { Budget, FixedExpense } from "@/modules/finance/types";
+import type { FixedExpense } from "@/modules/finance/types";
 import { moneyFlowLabels, resultLabel, resultStatus } from "@/modules/finance/ux-labels";
 import { getExpenseCategoryBenchmark, getExpenseCategoryRows, getExpenseCategoryTrend } from "@/modules/finance/insight-category-series";
 import { buildDecisionInsights } from "@/modules/finance/decision-insights";
 
 type BalanceRow = DashboardInsight["balanceSeries"][number];
 type CategoryRow = DashboardInsight["categorySeries"][number];
-type BudgetGroup = { month: string; budgets: Budget[] };
 type EChartsOption = echarts.ComposeOption<BarSeriesOption | LineSeriesOption | AriaComponentOption | GridComponentOption | LegendComponentOption | TooltipComponentOption | DataZoomComponentOption>;
 
 /** Chart colours come from CSS tokens so SVG charts follow the theme without re-rendering. */
@@ -36,7 +35,7 @@ const chartFont = "Montserrat";
 
 echarts.use([BarChart, LineChart, AriaComponent, GridComponent, LegendComponent, TooltipComponent, DataZoomComponent, CanvasRenderer]);
 
-export function InzichtClient({ health, forecast, insight, fixedExpenses, budgetGroups, year, safeToSpend, lowestBalance, initialReport = "overview" }: { health: FinancialHealthData; forecast: BalanceForecastData; insight: DashboardInsight; fixedExpenses: FixedExpense[]; budgetGroups: BudgetGroup[]; year: string; safeToSpend: number; lowestBalance: number; initialReport?: Exclude<ReportDestinationId, "month"> }) {
+export function InzichtClient({ health, forecast, insight, fixedExpenses, year, safeToSpend, lowestBalance, initialReport = "overview" }: { health: FinancialHealthData; forecast: BalanceForecastData; insight: DashboardInsight; fixedExpenses: FixedExpense[]; year: string; safeToSpend: number; lowestBalance: number; initialReport?: Exclude<ReportDestinationId, "month"> }) {
   const [selectedMonth, setSelectedMonth] = useState(insight.latestMonth ?? insight.balanceSeries.at(-1)?.month ?? "");
   const [visibleMonths, setVisibleMonths] = useState<3 | 6 | 12 | "all">(6);
   const [activeReport, setActiveReport] = useState<Exclude<ReportDestinationId, "month">>(initialReport);
@@ -236,10 +235,9 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, budget
             <p>Een vooruitblik op basis van je vaste lasten, buffer en recente maanden.</p>
           </div>
 
-          <div className="mb-4 grid gap-4 xl:grid-cols-3">
+          <div className="mb-4 grid gap-4 xl:grid-cols-2">
             <FixedCostDashboard fixedExpenses={fixedExpenses} monthlyTotal={fixedMonthlyTotal} selectedRow={selectedRow} />
             <BufferDashboard selectedRow={selectedRow} insight={insight} health={health} />
-            <BudgetDashboard budgetGroups={budgetGroups} selectedMonth={selectedRow?.month} />
           </div>
 
           <section className={cardClass}>
@@ -579,24 +577,6 @@ function BufferDashboard({ selectedRow, insight, health }: { selectedRow?: Balan
         <FlowRow label="Netto spaarbeweging maand" value={netSavingsMovement} tone={netSavingsMovement >= 0 ? "positive" : "neutral"} />
       </div>
       <p className="mt-4 font-[family-name:var(--font-serif-house)] text-xs leading-5 text-[var(--color-text-muted)]">Potjes en weekgeld zijn tijdelijke buffers; de bankstand op de spaarrekening blijft leidend.</p>
-    </section>
-  );
-}
-
-function BudgetDashboard({ budgetGroups, selectedMonth }: { budgetGroups: BudgetGroup[]; selectedMonth?: string }) {
-  const selected = budgetGroups.find((group) => group.month === selectedMonth) ?? budgetGroups.find((group) => group.budgets.length) ?? budgetGroups[0];
-  const planned = selected?.budgets.reduce((sum, budget) => sum + budget.planned, 0) ?? 0;
-  const actual = selected?.budgets.reduce((sum, budget) => sum + budget.actual, 0) ?? 0;
-  const delta = planned - actual;
-  return (
-    <section className={cardClass}>
-      <CardHead label="Budgetten" title="Budget vs werkelijk" aside={<StatusBadge tone={delta >= 0 ? "success" : "warning"}>{selected ? formatShortMonth(selected.month) : "Geen budget"}</StatusBadge>} />
-      <div className="border-t border-border">
-        <FlowRow label="Gepland" value={planned} />
-        <FlowRow label="Werkelijk" value={actual} />
-        <FlowRow label="Resterend" value={delta} tone={delta >= 0 ? "positive" : "neutral"} />
-      </div>
-      <Link href={`/budgetten${selected?.month ? `?month=${selected.month}` : ""}`} className="mt-4 inline-flex items-center gap-1 text-[0.68rem] uppercase tracking-[0.18em] text-[var(--color-text)] hover:underline">Budgetten bekijken <ArrowRight aria-hidden="true" size={13} /></Link>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import type { FinanceDataset } from "./bank-import";
-import { getAnnualBudgetsFromDatabase, getBudgetsFromDatabase, getFinanceDatasetFromDatabase, getFinanceMetadataFromDatabase, getFixedExpensesFromDatabase, getRecurringIncomesFromDatabase, getReportSignalStatusesFromDatabase } from "./repository";
+import { getFinanceDatasetFromDatabase, getFinanceMetadataFromDatabase, getFixedExpensesFromDatabase, getRecurringIncomesFromDatabase, getReportSignalStatusesFromDatabase } from "./repository";
 
 export async function getFinanceDataset(): Promise<FinanceDataset> {
   return getFinanceDatasetFromDatabase();
@@ -7,14 +7,6 @@ export async function getFinanceDataset(): Promise<FinanceDataset> {
 
 export async function getFinanceMetadata(): Promise<Omit<FinanceDataset, "transactions">> {
   return getFinanceMetadataFromDatabase();
-}
-
-export async function getBudgets(month?: string) {
-  return getBudgetsFromDatabase(month);
-}
-
-export async function getAnnualBudgets(year: number) {
-  return getAnnualBudgetsFromDatabase(year);
 }
 
 export async function getFixedExpenses() {

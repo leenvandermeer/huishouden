@@ -7,5 +7,6 @@ export const LEGACY_ROUTE_REDIRECTS = [
   { source: "/analyse", destination: "/inzicht?rapport=trends" },
   { source: "/rapport", destination: "/rapportages" },
   { source: "/geldplanning", destination: "/planning" },
-  { source: "/budget", destination: "/budgetten" },
+  { source: "/budget", destination: "/dashboard" },
+  { source: "/budgetten", destination: "/dashboard" },
 ] as const;

@@ -72,7 +72,7 @@ test("verklarende tekst volgt periode en topafwijkingen zonder AI", () => {
     { id: "salaris", name: "Salaris", kind: "inkomen" },
     { id: "boodschappen", name: "Boodschappen", kind: "variabele_uitgave" },
   ];
-  const narrative = getReportNarrative(transactions, categories, [], "2025-Q1", "quarter", 3);
+  const narrative = getReportNarrative(transactions, categories, "2025-Q1", "quarter", 3);
 
   assert.equal(narrative.title, "Uitleg in gewone taal");
   assert.match(narrative.summary, /Kwartaal 2025 Q1/);

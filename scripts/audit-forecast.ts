@@ -15,7 +15,7 @@ async function main() {
     assert.equal(mode.rows[0].default_transaction_read_only, "on");
     const [balance, dashboard] = await Promise.all([getBalanceForecastData(), getDashboardSummaryFromDatabase()]);
     const today = dashboard.cashflowForecast;
-    assert.ok([today.paymentBalance, today.scheduledExpenses, today.expectedBudgetExpenses,
+    assert.ok([today.paymentBalance, today.scheduledExpenses, today.expectedVariableExpenses,
       today.explicitReservations, today.uncertaintyMargin, today.availableToSpend,
       balance.currentBalance, balance.forecastEnd, balance.avgMonthlyNet, balance.volatility].every(Number.isFinite));
     const recomputed = calculateSafeToSpend(today);
@@ -35,7 +35,6 @@ async function main() {
       backtestFolds: balance.validation.folds, method: balance.method, dataWarnings: balance.dataWarnings.length,
       inferredSources: today.incomeSources.filter((source) => source.estimated).length,
       lowConfidenceSources: today.incomeSources.filter((source) => source.confidence === "low").length,
-      historicalBudgetAdjustmentApplied: today.budgetHistoryAdjustment > 0,
     }, null, 2));
   } finally {
     await getPool().end();

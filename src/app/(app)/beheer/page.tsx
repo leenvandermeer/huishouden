@@ -106,7 +106,7 @@ export default async function ManagementPage({ searchParams }: { searchParams?: 
 
           <ManagementSection id="verwerken" title="Nieuwe bankgegevens" description="Voeg betalingen toe en controleer wat nog niet goed is ingedeeld.">
             <ManagementLink href="/importeren" icon={<Upload aria-hidden="true" size={18} />} title="Bankgegevens importeren" description="Upload CSV, CAMT.053 of MT940 en bekijk eerst de preview." meta="Toevoegen" />
-            <ManagementLink href="/categoriseren" icon={<ListChecks aria-hidden="true" size={18} />} title="Categorieën controleren" description="Geef betalingen zonder duidelijke categorie de juiste plek." meta={reviewCount ? `${reviewCount} open` : "Klaar"} tone={reviewCount ? "warning" : "success"} />
+            <ManagementLink href="/transacties?mode=review" icon={<ListChecks aria-hidden="true" size={18} />} title="Transacties zonder categorie" description="Geef betalingen zonder categorie de juiste plek." meta={reviewCount ? `${reviewCount} open` : "Klaar"} tone={reviewCount ? "warning" : "success"} />
           </ManagementSection>
 
           <section id="toegang" className="mb-12 scroll-mt-24" aria-labelledby="management-access-title">

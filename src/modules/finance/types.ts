@@ -61,27 +61,6 @@ export interface Transaction {
   categorySuggestionReason?: string;
 }
 
-export interface Budget {
-  id: string;
-  month: string;
-  categoryId: string;
-  planned: number;
-  basePlanned?: number;
-  carriedAmount?: number;
-  actual: number;
-  rollover: boolean;
-  note?: string;
-  exceptionAccepted?: boolean;
-}
-
-export interface AnnualBudget {
-  id: string;
-  year: number;
-  categoryId: string;
-  planned: number;
-  actual: number;
-}
-
 export interface SavingsPot {
   id: string;
   accountId?: string;

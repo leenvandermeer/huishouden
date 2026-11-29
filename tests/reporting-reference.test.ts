@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { toReportCsv } from "../src/modules/finance/report-export";
-import { getPrivateExpenseReport, parseBudgetSuggestionWindow, parseReportReferenceWindow } from "../src/modules/finance/reporting";
+import { getPrivateExpenseReport, parseReportReferenceWindow } from "../src/modules/finance/reporting";
 import type { FinanceDataset } from "../src/modules/finance/bank-import";
 
 const dataset: FinanceDataset = {
@@ -34,12 +34,6 @@ test("alleen ondersteunde referentievensters worden geaccepteerd", () => {
   assert.equal(parseReportReferenceWindow(12), 12);
   assert.equal(parseReportReferenceWindow("24"), 3);
   assert.equal(parseReportReferenceWindow(undefined), 3);
-});
-
-test("budgetvoorstellen accepteren vrij drie of zes maanden", () => {
-  assert.equal(parseBudgetSuggestionWindow("3"), 3);
-  assert.equal(parseBudgetSuggestionWindow("6"), 6);
-  assert.equal(parseBudgetSuggestionWindow("12"), 6);
 });
 
 test("rapport-CSV vermeldt en gebruikt dezelfde referentieperiode", () => {

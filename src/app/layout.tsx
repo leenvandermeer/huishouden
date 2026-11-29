@@ -10,7 +10,7 @@ import "./house-style.css";
 
 export const metadata: Metadata = {
   title: "Huishouden",
-  description: "Privé overzicht van inkomsten, uitgaven, budgetten en spaargeld.",
+  description: "Privé overzicht van inkomsten, uitgaven en spaargeld.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

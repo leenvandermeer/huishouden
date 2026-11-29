@@ -4,7 +4,7 @@ Huishouden is een persoonlijk huishoudboekje voor overzicht, controle en plannin
 
 ## Productgrens
 
-De huidige toepassing ondersteunt bankbestandsimport, categorisering, rekeningen, budgetten, vaste lasten, planning, scenario’s, vermogen, rapportages en export/herstel. De financiële administratie wordt centraal opgeslagen. De webapp ondersteunt computer, tablet en telefoon.
+De huidige toepassing ondersteunt bankbestandsimport, categorisering, rekeningen, vaste lasten, planning, scenario’s, vermogen, rapportages en export/herstel. De financiële administratie wordt centraal opgeslagen. De webapp ondersteunt computer, tablet en telefoon.
 
 Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uitgebreid spaardoelbeheer, passkeys en uitgebreider apparaatbeheer zijn uitbreidingswensen. Bestaande virtuele spaarpotgegevens blijven compatibel, maar sturen de primaire financiële cijfers niet.
 
@@ -52,8 +52,8 @@ Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uit
 | BR26 | De gebruiker moet inkomsten kunnen categoriseren, bijvoorbeeld salaris, onderneming, toeslagen, teruggaven en overige inkomsten. |
 | BR36 | De gebruiker moet transacties kunnen zoeken en filteren op onder andere periode, rekening, categorie, bedrag en omschrijving. |
 | BR59 | Zoeken, filteren en paginering moeten server-side kunnen werken voor grotere datasets. |
-| BR71 | De gebruiker moet na import nieuwe of algemeen gecategoriseerde transacties in een review-inbox kunnen verwerken. |
-| BR80 | De categorie-review moet batches per tegenpartij tonen zodat meerdere vergelijkbare posten sneller weggewerkt kunnen worden. |
+| BR71 | Alleen transacties zonder categorie vragen aandacht. Een transactie met een categorie, ook een bewust gekozen Overig, is afgehandeld en hoeft niet opnieuw bevestigd te worden. De gebruiker kan transacties zonder categorie vanuit de transactielijst met één klik tonen en verwerken. |
+| BR80 | Meerdere geselecteerde transacties kunnen in één keer een categorie krijgen; een categoriekeuze kan direct een regel worden voor volgende betalingen van dezelfde tegenpartij. |
 
 ## Vaste lasten en inkomsten
 
@@ -67,23 +67,16 @@ Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uit
 | BR61 | Vaste-lastenherkenning moet kandidaten tonen op basis van terugkerende transacties, maar mag ze pas als vaste last boeken na expliciete acceptatie door de gebruiker. |
 | BR62 | Bij acceptatie van een vaste-lasten-kandidaat moeten bestaande transacties van dezelfde leverancier aan de gekozen categorie kunnen worden gekoppeld en moet een herkenningsregel worden vastgelegd. |
 
-## Budgetten en sparen
+## Sparen
+
+BR18–BR21, BR29, BR30 en BR48–BR50 beschreven budgetten en zijn vervallen: budgetten zijn uit het product verwijderd.
 
 | ID | Requirement |
 | --- | --- |
-| BR18 | De gebruiker moet maandelijkse budgetten kunnen instellen voor categorieen, bijvoorbeeld EUR 700 voor boodschappen. |
-| BR19 | Per budget moet zichtbaar zijn: budget, daadwerkelijk besteed, resterend en percentage verbruikt. |
-| BR20 | Budgetten moeten per maand aangepast kunnen worden zonder historische budgetten te veranderen. |
-| BR21 | Niet-gebruikt budget moet naar keuze kunnen vervallen of meegenomen worden naar een volgende periode. |
 | BR22 | Een toekomstige uitbreiding kan spaardoelen als virtuele verdeling binnen een spaarrekening ondersteunen. |
 | BR23 | Een toekomstig spaardoel kan een zelfgekozen doelbedrag en streefdatum bevatten; ontbrekende waarden worden niet verzonnen. |
 | BR24 | Een toekomstige spaardoelplanning kan de benodigde periodieke inleg berekenen op basis van expliciete invoer. |
 | BR25 | Sparen wordt apart van consumptieve uitgaven getoond. Een interne verplaatsing van geld verandert het totale vermogen niet. |
-| BR29 | De gebruiker kan een maandplan maken op basis van verwachte inkomsten, vaste lasten en zelfgekozen budgetten. |
-| BR30 | Werkelijke resultaten moeten met het geplande maandbudget kunnen worden vergeleken. |
-| BR48 | Budgetten moeten ook categorieen tonen waarvoor wel werkelijke uitgaven bestaan maar nog geen budgetplan is ingesteld. |
-| BR49 | De gebruiker moet een budgetplan van een vorige maand kunnen kopieren naar een nieuwe maand. |
-| BR50 | Het systeem moet budgetvoorstellen kunnen doen op basis van historische transacties, bijvoorbeeld gemiddelde van de laatste 3 of 6 maanden. |
 | BR72 | Bestaande virtuele spaarpotgegevens blijven gekoppeld aan een spaarrekening; ze bepalen geen primaire saldi of rapportagetotalen. |
 | BR75 | Voor compatibiliteit kunnen bestaande potjesomschrijvingen aan een spaarrekening worden gekoppeld; de toepassing bevat geen persoonlijke standaardpotjes. |
 | BR77 | Bestaande potjesmutaties blijven beschikbaar voor compatibiliteit; de primaire spaarweergave toont de bankstand en bij- en afschrijvingen. |
@@ -93,7 +86,7 @@ Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uit
 | ID | Requirement |
 | --- | --- |
 | BR27 | Het systeem moet per maand inzicht geven in totale inkomsten versus totale uitgaven. |
-| BR28 | Het systeem berekent beschikbare bestedingsruimte uit betaalstanden, verwachte inkomsten, vaste lasten en relevante budgetuitgaven. |
+| BR28 | Het systeem berekent beschikbare bestedingsruimte uit betaalstanden, verwachte inkomsten, vaste lasten en het gebruikelijke uitgaventempo. |
 | BR31 | Vandaag toont een compacte status van beschikbare bestedingsruimte, betaalstanden en aandachtspunten; verdiepende analyse staat in de rapportages. |
 | BR32 | De gebruiker moet kunnen doorklikken van totalen naar onderliggende categorieen en transacties. |
 | BR33 | Ontwikkeling van inkomsten en uitgaven moet over meerdere maanden en jaren zichtbaar zijn. |
@@ -101,15 +94,15 @@ Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uit
 | BR35 | Het systeem moet inzicht geven in de grootste uitgavencategorieen en veranderingen daarin. |
 | BR51 | Rapportages bieden een periodekeuze voor maand, kwartaal en jaar. |
 | BR52 | Het dashboard moet de gekozen periode kunnen vergelijken met een vorige periode en met een historisch gemiddelde. |
-| BR53 | Het systeem toont controlepunten voor ongeplande uitgaven, budgetoverschrijdingen, onbekende transacties en wijzigingen in vaste lasten, met doorklik naar de bron. |
+| BR53 | Het systeem toont controlepunten voor nieuwe tegenpartijen, transacties zonder categorie, grote bijschrijvingen en wijzigingen in vaste lasten, met doorklik naar de bron. |
 | BR63 | Rapportages moeten per maand een totaaloverzicht tonen van geld dat binnenkomt, geld dat uitgaat en het netto tekort of overschot. |
 | BR64 | Rapportages moeten een referentie en forecast tonen op basis van historische maanden, zonder niet-deterministische totalen te verzinnen. |
 | BR65 | Rapportages moeten stijgingen in leveranciers, categorieen of vaste lasten kunnen signaleren op basis van transacties. |
 | BR66 | Samengevoegde rapportregels tonen aantallen en controleerbare bedragen; de totaalsom blijft gelijk aan de onderliggende transacties. |
 | BR81 | Beheer moet in businessblokken zijn gegroepeerd en technische labels vermijden. |
 | BR82 | Rapportages geven financiële analyse prioriteit; controlepunten staan in een herkenbare aparte weergave. |
-| BR83 | Maanden moeten gecontroleerd en afgesloten kunnen worden met notitie, zodat import, categorisering, budget en rekeningstanden bewust worden goedgekeurd. |
-| BR85 | Veilig te besteden gebruikt één versievaste formule met een inkomenshorizon, verwachte uitgaven op basis van budgettempo en voldoende uitgavenhistorie, ook na budgetoverschrijding, en een zichtbare onzekerheidsbuffer. |
+| BR83 | Maanden moeten gecontroleerd en afgesloten kunnen worden met notitie, zodat import, categorisering en rekeningstanden bewust worden goedgekeurd. |
+| BR85 | Veilig te besteden gebruikt één versievaste formule met een inkomenshorizon, verwachte uitgaven op basis van het historische uitgaventempo (mediaan over de laatste zes afgeronde maanden; bij korte historie met lagere zekerheid) en een zichtbare onzekerheidsbuffer. |
 | BR86 | Vooruit combineert beheerde en geschatte inkomsten, vaste lasten en eenmalige gebeurtenissen in een tijdlijn met zichtbare zekerheid. |
 | BR87 | Een scenarioberekening toont het effect van een financiële keuze zonder opgeslagen transacties of rekeningstanden te wijzigen. |
 
@@ -120,7 +113,7 @@ Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uit
 | BR37 | Slimme assistentie mag worden gebruikt om nog niet herkende transacties een categorie voor te stellen; dit mag ook volledig deterministisch zonder externe AI-koppeling. |
 | BR38 | Een assistentievoorstel moet door de gebruiker gecorrigeerd of overschreven kunnen worden. |
 | BR39 | Het systeem moet verklarende analyses in gewone taal kunnen tonen, bijvoorbeeld waarom uitgaven in een maand hoger waren dan in een andere maand; dit mag template- en regelgebaseerd zonder externe AI-provider. |
-| BR40 | Financiele totalen, saldi en budgetberekeningen moeten altijd gebaseerd zijn op de opgeslagen financiele gegevens en niet door AI of slimme assistentie worden berekend of verzonnen. |
+| BR40 | Financiele totalen, saldi en prognoseberekeningen moeten altijd gebaseerd zijn op de opgeslagen financiele gegevens en niet door AI of slimme assistentie worden berekend of verzonnen. |
 
 ## Gegevens, toegang en beheer
 
@@ -130,12 +123,12 @@ Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uit
 | BR42 | Het huishoudboekje moet als prive webapplicatie gebruikt kunnen worden vanaf computer, tablet en telefoon. |
 | BR43 | Alleen geautoriseerde gebruikers mogen toegang hebben tot de financiele gegevens. |
 | BR44 | De gebruiker moet zijn gegevens kunnen exporteren zodat hij niet afhankelijk wordt van de applicatie. |
-| BR45 | Historische transacties en categoriseringen moeten behouden blijven wanneer categorieen, budgetten of instellingen later worden gewijzigd. |
+| BR45 | Historische transacties en categoriseringen moeten behouden blijven wanneer categorieen of instellingen later worden gewijzigd. |
 | BR46 | Runtime-schermen mogen niet terugvallen op CSV-bestanden of verzonnen financiele data; alle totalen moeten uit PostgreSQL en aangeleverde, geimporteerde transacties komen. |
 | BR47 | Inrichting mag standaardcategorieën, herkenningsregels en een expliciet geconfigureerd eigenaarsaccount aanmaken, maar geen persoonlijke financiële voorbeeldgegevens. |
 | BR55 | Export moet minimaal CSV en JSON ondersteunen, inclusief manifest met exportdatum, periode, aantallen en schema-informatie. |
 | BR56 | De gebruiker moet een back-up kunnen maken en herstellen zonder data handmatig in de database te hoeven wijzigen. |
-| BR57 | Wijzigingen aan categorieen, regels, budgetten, rekeningen, transacties, gebruikers en instellingen moeten in een auditlog worden vastgelegd. |
+| BR57 | Wijzigingen aan categorieen, regels, rekeningen, transacties, gebruikers en instellingen moeten in een auditlog worden vastgelegd. |
 | BR60 | Toegang wordt beschermd met rollen, servergecontroleerde sessies en optionele TOTP-tweefactorauthenticatie. Passkeys en uitgebreider apparaatbeheer zijn uitbreidingswensen. |
 | BR74 | Iedere gebruiker kan het eigen wachtwoord wijzigen; uitsluitend de eigenaar mag gebruikers toevoegen of uitschakelen. |
 | BR90 | Scherm en selectie-export gebruiken dezelfde filters, sortering en berekeningen; CSV-tekst wordt beschermd tegen formule-injectie. |
@@ -157,7 +150,7 @@ Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uit
 - PostgreSQL en aangeleverde transacties vormen de financiële bron. Ontbrekende gegevens worden niet vervangen door verzonnen bedragen.
 - Een bankbestand wordt eerst gecontroleerd en pas na bevestiging verwerkt. Een herhaalde import maakt geen dubbele transacties.
 - Interne overboekingen veranderen het netto huishoudvermogen niet. Sparen en beleggen blijven aparte geldstromen in analyses.
-- Budgetten zijn maandgebonden keuzes; import maakt geen bestedingsplannen aan. Historische budgetten worden niet stilzwijgend aangepast.
+- Het product kent geen budgetten (meer). Verwachte dagelijkse uitgaven volgen uit het historische uitgaventempo, niet uit een bestedingsplan.
 - Een handmatig vastgelegde bankstand heeft een peildatum en wordt niet automatisch door een import overschreven.
 - Onbekende transacties blijven zonder categorie totdat een regel of bewuste gebruikerskeuze een categorie bepaalt.
 - Voorstellen zijn uitlegbaar en corrigeerbaar. Financiële totalen volgen de opgeslagen gegevens en het rekencontract.
@@ -171,7 +164,7 @@ Rechtstreekse bankkoppelingen, automatische aankoop-terugbetalingskoppeling, uit
 | --- | --- | --- |
 | Import en duplicaten | `src/modules/finance/bank-import.ts`, `bank-import-camt.ts`, `repository.ts` | Importparser- en vergrendelingstests in `tests` |
 | Saldi en vermogen | Rekeningobservaties en vermogensmodel | Saldoverloop- en vermogenstests |
-| Budgetten en planning | Maandbudgetten, inkomstenpatronen en kasstroomadvies | Budget-, frequentie-, planning- en scenariotests |
+| Uitgaventempo en planning | Historisch uitgaventempo, inkomstenpatronen en vooruitblik | Uitgaventempo-, frequentie-, planning- en scenariotests |
 | Financiële uitkomsten | [Financieel rekencontract](financieel-rekencontract-v1.md) | Contract- en prognosetests |
 | Export en herstel | [CSV-contract](csv-productcontract-v1.md), [back-up en herstel](back-up-en-herstel.md) | CSV- en integriteitstests |
 | Toegang en configuratie | [Veiligheid en privacy](veiligheid-en-privacy.md) | Configuratietests en productievalidatie |

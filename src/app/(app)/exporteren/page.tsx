@@ -89,7 +89,7 @@ export default async function ExportPage({ searchParams }: { searchParams?: Prom
             <StatusBadge tone="success">Manifest v1</StatusBadge>
           </div>
           <ul className="mt-4 space-y-2 border-t border-border pt-4 text-sm leading-6 text-[var(--color-text-muted)]">
-            <li>Rekeningen, categorieen, transacties, budgetten, spaarrekeningmutaties en vaste lasten.</li>
+            <li>Rekeningen, categorieen, transacties, spaarrekeningmutaties en vaste lasten.</li>
             <li>Importhistorie, categorisatieregels en auditlog.</li>
             <li>Exportdatum, schema-versie en aantallen per tabel.</li>
           </ul>

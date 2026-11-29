@@ -1,16 +1,10 @@
-import type { Account, Budget, Category, FixedExpense, SavingsPot, Transaction, TransactionKind } from "./types";
+import type { Account, Category, FixedExpense, SavingsPot, Transaction, TransactionKind } from "./types";
 import { formatMonthLabel } from "@/lib/format";
 import { isInvestmentCategory, isSavingsTransferCategory, isStructuralIncomeCategory } from "./financial-contract";
 
 export type ReportPeriodType = "month" | "quarter" | "year";
 export const REPORT_REFERENCE_WINDOWS = [3, 6, 12] as const;
 export type ReportReferenceWindow = (typeof REPORT_REFERENCE_WINDOWS)[number];
-export type BudgetSuggestionWindow = 3 | 6;
-
-export function parseBudgetSuggestionWindow(value: unknown): BudgetSuggestionWindow {
-  return value === 3 || value === "3" ? 3 : 6;
-}
-
 export function isReportPeriodType(value: unknown): value is ReportPeriodType {
   return value === "month" || value === "quarter" || value === "year";
 }
@@ -70,7 +64,7 @@ export interface CashflowPeriodRow {
 
 export interface ActionSignal {
   id: string;
-  type: "new_counterparty" | "unplanned_category" | "uncategorized" | "fixed_expense_changed" | "budget_overspent" | "large_correction";
+  type: "new_counterparty" | "uncategorized" | "fixed_expense_changed" | "large_correction";
   title: string;
   detail: string;
   amount: number;
@@ -93,22 +87,6 @@ export interface ReportNarrative {
   title: string;
   summary: string;
   bullets: string[];
-}
-
-export interface BudgetSuggestion {
-  categoryId: string;
-  amount: number;
-  averageAmount: number;
-  medianAmount: number;
-  minAmount: number;
-  maxAmount: number;
-  sampleSize: number;
-  ignoredOutliers: number;
-  confidence: "hoog" | "middel" | "laag";
-  method: "mediaan" | "gemiddelde" | "vaste-last";
-  reason: string;
-  referenceMonths: string[];
-  drivers: Array<{ label: string; amount: number; count: number }>;
 }
 
 export interface FixedExpenseHealthSignal {
@@ -484,15 +462,15 @@ export function getPrivateExpenseReport(transactions: Transaction[], categories:
   const savings = sections.find((section) => section.id === "savings")?.total ?? 0;
   const investments = sections.find((section) => section.id === "investments")?.total ?? 0;
   const withdrawals = sections.find((section) => section.id === "withdrawals")?.total ?? 0;
-  const nonBudgetSections = new Set(["income", "incomingAdjustments", "withdrawals", "investments"]);
-  const expenses = sections.filter((section) => !nonBudgetSections.has(section.id)).reduce((sum, section) => sum + section.total, 0);
+  const nonExpenseSections = new Set(["income", "incomingAdjustments", "withdrawals", "investments"]);
+  const expenses = sections.filter((section) => !nonExpenseSections.has(section.id)).reduce((sum, section) => sum + section.total, 0);
   const spendableExpenses = expenses - savings;
   const referenceIncome = sections.find((section) => section.id === "income")?.referenceTotal ?? 0;
   const referenceIncomingAdjustments = sections.find((section) => section.id === "incomingAdjustments")?.referenceTotal ?? 0;
   const referenceSavings = sections.find((section) => section.id === "savings")?.referenceTotal ?? 0;
   const referenceInvestments = sections.find((section) => section.id === "investments")?.referenceTotal ?? 0;
   const referenceWithdrawals = sections.find((section) => section.id === "withdrawals")?.referenceTotal ?? 0;
-  const referenceExpenses = sections.filter((section) => !nonBudgetSections.has(section.id)).reduce((sum, section) => sum + section.referenceTotal, 0);
+  const referenceExpenses = sections.filter((section) => !nonExpenseSections.has(section.id)).reduce((sum, section) => sum + section.referenceTotal, 0);
 
   return {
     month: selectedPeriod,
@@ -524,7 +502,6 @@ export function getPrivateExpenseReport(transactions: Transaction[], categories:
 export function getReportExplanations(
   transactions: Transaction[],
   categories: Category[],
-  budgets: Budget[],
   selectedPeriod: string,
   periodType: ReportPeriodType = "month",
   windowSize: ReportReferenceWindow = 3,
@@ -558,21 +535,6 @@ export function getReportExplanations(
     });
   }
 
-  if (periodType === "month" && budgets.length) {
-    for (const budget of budgets) {
-      const delta = roundMoney(budget.actual - budget.planned);
-      if (budget.planned <= 0 || delta < 25 || budget.exceptionAccepted) continue;
-      explanations.push({
-        id: `budget:${budget.categoryId}`,
-        title: `Budget overschreden: ${getCategoryName(categories, budget.categoryId)}`,
-        detail: "Je gaf meer uit dan je voor deze maand had gepland.",
-        amount: delta,
-        referenceAmount: budget.planned,
-        tone: "warning",
-      });
-    }
-  }
-
   return explanations
     .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))
     .slice(0, 6);
@@ -581,13 +543,12 @@ export function getReportExplanations(
 export function getReportNarrative(
   transactions: Transaction[],
   categories: Category[],
-  budgets: Budget[],
   selectedPeriod: string,
   periodType: ReportPeriodType = "month",
   windowSize: ReportReferenceWindow = 3,
 ): ReportNarrative {
   const report = getPrivateExpenseReport(transactions, categories, selectedPeriod, windowSize, periodType);
-  const explanations = getReportExplanations(transactions, categories, budgets, selectedPeriod, periodType, windowSize);
+  const explanations = getReportExplanations(transactions, categories, selectedPeriod, periodType, windowSize);
   const topExplanations = explanations.slice(0, 3);
   const periodLabel = getReportPeriodLabel(selectedPeriod, periodType);
   const resultText = report.totals.spendableNet >= 0
@@ -733,20 +694,17 @@ export function getPriceIncreaseSignals(transactions: Transaction[], selectedMon
     .slice(0, 12);
 }
 
-export function getActionSignals(transactions: Transaction[], categories: Category[], budgets: Budget[], selectedPeriod: string, periodType: ReportPeriodType = "month") {
+export function getActionSignals(transactions: Transaction[], categories: Category[], selectedPeriod: string, periodType: ReportPeriodType = "month") {
   const signals: ActionSignal[] = [];
   const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
   const categoryKinds = new Map(categories.map((category) => [category.id, category.kind]));
-  const plannedBudgetCategoryIds = new Set(budgets.filter((budget) => budget.planned > 0).map((budget) => budget.categoryId));
   const currentTransactions = transactions.filter((transaction) => getReportPeriodKey(transaction.date, periodType) === selectedPeriod && transaction.kind !== "interne_overboeking");
   const previousTransactions = transactions.filter((transaction) => comparePeriodsAsc(getReportPeriodKey(transaction.date, periodType), selectedPeriod) < 0 && transaction.kind !== "interne_overboeking");
   const knownCounterparties = new Set(previousTransactions.map((transaction) => normalizeReportLabel(transaction.counterparty).toLowerCase()).filter(Boolean));
 
   for (const signal of buildNewCounterpartySignals(currentTransactions, knownCounterparties)) signals.push(signal);
-  for (const signal of buildUnplannedCategorySignals(currentTransactions, categoryNames, plannedBudgetCategoryIds, periodType)) signals.push(signal);
   for (const signal of buildUncategorizedSignals(currentTransactions)) signals.push(signal);
   for (const signal of buildFixedExpenseChangeSignals(transactions, selectedPeriod, periodType, categoryKinds)) signals.push(signal);
-  for (const signal of buildBudgetOverspendSignals(budgets, categoryNames, periodType)) signals.push(signal);
   for (const signal of buildLargeCorrectionSignals(currentTransactions, categoryNames)) signals.push(signal);
 
   return signals
@@ -784,59 +742,20 @@ function buildNewCounterpartySignals(transactions: Transaction[], knownCounterpa
     }));
 }
 
-function buildUnplannedCategorySignals(transactions: Transaction[], categoryNames: Map<string, string>, plannedBudgetCategoryIds: Set<string>, periodType: ReportPeriodType) {
-  if (periodType !== "month") return [];
-  const rows = new Map<string, { categoryId: string; amount: number; count: number }>();
-  for (const transaction of transactions) {
-    if (transaction.amount >= 0 || !transaction.categoryId || plannedBudgetCategoryIds.has(transaction.categoryId)) continue;
-    if (transaction.categoryId === "potje-opname" || transaction.categoryId === "ontsparen") continue;
-    if (["overig", "overig-inkomen"].includes(transaction.categoryId)) continue;
-    if (!["vaste_last", "variabele_uitgave", "reservering"].includes(transaction.kind)) continue;
-    const existing = rows.get(transaction.categoryId) ?? { categoryId: transaction.categoryId, amount: 0, count: 0 };
-    existing.amount += Math.abs(transaction.amount);
-    existing.count += 1;
-    rows.set(transaction.categoryId, existing);
-  }
-
-  return Array.from(rows.values())
-    .filter((row) => row.amount >= 50)
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 5)
-    .map((row): ActionSignal => ({
-      id: `unplanned:${row.categoryId}`,
-      type: "unplanned_category",
-      title: "Geen budget gepland",
-      detail: `${categoryNames.get(row.categoryId) ?? row.categoryId} heeft uitgaven, maar geen maandbudget.`,
-      amount: roundMoney(row.amount),
-      count: row.count,
-      tone: "warning",
-      href: "",
-      actionLabel: "",
-    }));
-}
-
 function buildUncategorizedSignals(transactions: Transaction[]) {
-  const rows = new Map<string, { categoryId: string; amount: number; count: number }>();
-  for (const transaction of transactions) {
-    const categoryId = transaction.categoryId ?? "geen";
-    if (!["geen", "overig", "overig-inkomen"].includes(categoryId)) continue;
-    const existing = rows.get(categoryId) ?? { categoryId, amount: 0, count: 0 };
-    existing.amount += Math.abs(transaction.amount);
-    existing.count += 1;
-    rows.set(categoryId, existing);
-  }
-
-  return Array.from(rows.values()).map((row): ActionSignal => ({
-    id: `uncategorized:${row.categoryId}`,
+  const uncategorized = transactions.filter((transaction) => !transaction.categoryId);
+  if (!uncategorized.length) return [];
+  return [{
+    id: "uncategorized:geen",
     type: "uncategorized",
-    title: row.categoryId === "geen" ? "Categorie nog kiezen" : row.categoryId === "overig-inkomen" ? "Inkomsten nog algemeen" : "Uitgaven nog algemeen",
-    detail: row.categoryId === "geen" ? `${row.count} transacties hebben nog geen categorie.` : `${row.count} transacties staan nog op ${row.categoryId}.`,
-    amount: roundMoney(row.amount),
-    count: row.count,
+    title: "Categorie nog kiezen",
+    detail: `${uncategorized.length} transacties hebben nog geen categorie.`,
+    amount: roundMoney(uncategorized.reduce((sum, transaction) => sum + Math.abs(transaction.amount), 0)),
+    count: uncategorized.length,
     tone: "warning",
     href: "",
     actionLabel: "",
-  }));
+  } satisfies ActionSignal];
 }
 
 function buildFixedExpenseChangeSignals(transactions: Transaction[], selectedPeriod: string, periodType: ReportPeriodType, categoryKinds: Map<string, TransactionKind>) {
@@ -850,26 +769,6 @@ function buildFixedExpenseChangeSignals(transactions: Transaction[], selectedPer
       title: "Vaste last hoger",
       detail: `${signal.supplier} is hoger dan het recente gemiddelde.`,
       amount: roundMoney(signal.delta),
-      count: 1,
-      tone: "warning",
-      href: "",
-      actionLabel: "",
-    }));
-}
-
-function buildBudgetOverspendSignals(budgets: Budget[], categoryNames: Map<string, string>, periodType: ReportPeriodType) {
-  if (periodType !== "month") return [];
-  return budgets
-    .map((budget) => ({ ...budget, delta: roundMoney(budget.actual - budget.planned) }))
-    .filter((budget) => budget.planned > 0 && budget.delta >= 25 && !budget.exceptionAccepted)
-    .sort((a, b) => b.delta - a.delta)
-    .slice(0, 5)
-    .map((budget): ActionSignal => ({
-      id: `budget-overspent:${budget.categoryId}`,
-      type: "budget_overspent",
-      title: "Budget overschreden",
-      detail: `${categoryNames.get(budget.categoryId) ?? budget.categoryId} staat boven het geplande bedrag.`,
-      amount: budget.delta,
       count: 1,
       tone: "warning",
       href: "",
@@ -898,8 +797,6 @@ function buildLargeCorrectionSignals(transactions: Transaction[], categoryNames:
 
 function signalPriority(type: ActionSignal["type"]) {
   if (type === "uncategorized") return 1;
-  if (type === "unplanned_category") return 2;
-  if (type === "budget_overspent") return 3;
   if (type === "fixed_expense_changed") return 4;
   if (type === "large_correction") return 5;
   return 4;
@@ -907,45 +804,9 @@ function signalPriority(type: ActionSignal["type"]) {
 
 function signalDestination(type: ActionSignal["type"], selectedPeriod: string, periodType: ReportPeriodType) {
   const month = periodType === "month" ? `&month=${encodeURIComponent(selectedPeriod)}` : "";
-  if (type === "uncategorized") return { href: `/transacties?mode=review${month}`, actionLabel: "Controleren" };
-  if (type === "unplanned_category" || type === "budget_overspent") return { href: periodType === "month" ? `/budgetten?month=${encodeURIComponent(selectedPeriod)}` : "/budgetten", actionLabel: "Budget bekijken" };
+  if (type === "uncategorized") return { href: `/transacties?mode=review${month}`, actionLabel: "Categorie kiezen" };
   if (type === "fixed_expense_changed") return { href: "/vaste-lasten", actionLabel: "Vaste last bekijken" };
   return { href: `/transacties?kind=alle${month}`, actionLabel: "Transacties bekijken" };
-}
-
-export function getBudgetSuggestions(transactions: Transaction[], categories: Category[], selectedMonth: string, windowSize: BudgetSuggestionWindow = 6): BudgetSuggestion[] {
-  const referenceMonths = getCashflowByMonth(transactions)
-    .filter((row) => row.month < selectedMonth)
-    .slice(0, windowSize)
-    .map((row) => row.month);
-  const allowedKinds = new Set<TransactionKind>(["vaste_last", "variabele_uitgave", "reservering"]);
-  const categoryKinds = new Map(categories.map((category) => [category.id, category.kind]));
-  const totals = new Map<string, Map<string, number>>();
-  const drivers = new Map<string, Map<string, { label: string; amount: number; count: number }>>();
-
-  for (const transaction of transactions) {
-    const month = transaction.date.slice(0, 7);
-    if (!referenceMonths.includes(month)) continue;
-    if (transaction.amount >= 0 || transaction.kind === "interne_overboeking") continue;
-    if (transaction.categoryId === "potje-opname" || transaction.categoryId === "ontsparen") continue;
-    if (!transaction.categoryId) continue;
-    if (!allowedKinds.has(categoryKinds.get(transaction.categoryId) ?? transaction.kind)) continue;
-    const categoryTotals = totals.get(transaction.categoryId) ?? new Map<string, number>();
-    categoryTotals.set(month, (categoryTotals.get(month) ?? 0) + Math.abs(transaction.amount));
-    totals.set(transaction.categoryId, categoryTotals);
-    const categoryDrivers = drivers.get(transaction.categoryId) ?? new Map<string, { label: string; amount: number; count: number }>();
-    const driverLabel = normalizeReportLabel(transaction.counterparty) || normalizeReportLabel(transaction.description) || getCategoryName(categories, transaction.categoryId);
-    const driver = categoryDrivers.get(driverLabel) ?? { label: driverLabel, amount: 0, count: 0 };
-    driver.amount += Math.abs(transaction.amount);
-    driver.count += 1;
-    categoryDrivers.set(driverLabel, driver);
-    drivers.set(transaction.categoryId, categoryDrivers);
-  }
-
-  return Array.from(totals.entries())
-    .map(([categoryId, months]) => buildBudgetSuggestion(categoryId, months, referenceMonths, categoryKinds.get(categoryId), drivers.get(categoryId)))
-    .filter((suggestion) => suggestion.amount > 0)
-    .sort((a, b) => b.amount - a.amount);
 }
 
 export function getFixedExpenseHealthSignals(transactions: Transaction[], fixedExpenses: FixedExpense[], selectedMonth?: string) {
@@ -992,70 +853,6 @@ export function getFixedExpenseHealthSignals(transactions: Transaction[], fixedE
   }
 
   return signals.sort((a, b) => signalSortValue(a.type) - signalSortValue(b.type) || Math.abs(b.amount - (b.expectedAmount ?? 0)) - Math.abs(a.amount - (a.expectedAmount ?? 0))).slice(0, 12);
-}
-
-function buildBudgetSuggestion(categoryId: string, months: Map<string, number>, referenceMonths: string[], kind?: TransactionKind, drivers?: Map<string, { label: string; amount: number; count: number }>): BudgetSuggestion {
-  const values = referenceMonths.map((month) => roundMoney(months.get(month) ?? 0));
-  const nonZeroValues = values.filter((value) => value > 0).sort((a, b) => a - b);
-  const sampleSize = nonZeroValues.length;
-  const medianAmount = roundMoney(median(nonZeroValues));
-  const averageAmount = roundMoney(average(nonZeroValues));
-  const minAmount = roundMoney(nonZeroValues[0] ?? 0);
-  const maxAmount = roundMoney(nonZeroValues.at(-1) ?? 0);
-  const trimmedValues = trimOutliers(nonZeroValues);
-  const ignoredOutliers = Math.max(nonZeroValues.length - trimmedValues.length, 0);
-  const trimmedAverage = roundMoney(average(trimmedValues));
-  const volatility = averageAmount > 0 ? (maxAmount - minAmount) / averageAmount : 0;
-  const method: BudgetSuggestion["method"] = kind === "vaste_last" ? "vaste-last" : ignoredOutliers > 0 || volatility > 1 ? "mediaan" : "gemiddelde";
-  const baseAmount = method === "gemiddelde" ? averageAmount : method === "vaste-last" ? maxAmount || averageAmount : medianAmount || trimmedAverage;
-  const confidence: BudgetSuggestion["confidence"] = sampleSize >= 5 && volatility <= 0.35 ? "hoog" : sampleSize >= 3 && volatility <= 0.8 ? "middel" : "laag";
-  const amount = roundBudgetAmount(baseAmount);
-
-  return {
-    categoryId,
-    amount,
-    averageAmount,
-    medianAmount,
-    minAmount,
-    maxAmount,
-    sampleSize,
-    ignoredOutliers,
-    confidence,
-    method,
-    reason: buildBudgetSuggestionReason(method, confidence, sampleSize, ignoredOutliers),
-    referenceMonths,
-    drivers: Array.from(drivers?.values() ?? [])
-      .map((driver) => ({ ...driver, amount: roundMoney(driver.amount) }))
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 3),
-  };
-}
-
-function buildBudgetSuggestionReason(method: BudgetSuggestion["method"], confidence: BudgetSuggestion["confidence"], sampleSize: number, ignoredOutliers: number) {
-  const methodLabel = method === "vaste-last" ? "vaste lasten" : method === "mediaan" ? "mediaan" : "gemiddelde";
-  const outlierText = ignoredOutliers ? `, ${ignoredOutliers} uitschieter genegeerd` : "";
-  return `${methodLabel}, ${sampleSize} maanden data, vertrouwen ${confidence}${outlierText}`;
-}
-
-function roundBudgetAmount(value: number) {
-  if (value <= 0) return 0;
-  if (value < 20) return roundMoney(value);
-  return Math.ceil(value / 5) * 5;
-}
-
-function median(values: number[]) {
-  if (!values.length) return 0;
-  const middle = Math.floor(values.length / 2);
-  if (values.length % 2) return values[middle] ?? 0;
-  return ((values[middle - 1] ?? 0) + (values[middle] ?? 0)) / 2;
-}
-
-function trimOutliers(values: number[]) {
-  if (values.length < 4) return values;
-  const sorted = [...values].sort((a, b) => a - b);
-  const baseline = median(sorted);
-  if (baseline <= 0) return sorted;
-  return sorted.filter((value) => value <= baseline * 2.5);
 }
 
 function supplierMatches(managedSupplier: string, transactionLabel: string) {

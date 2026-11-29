@@ -1,4 +1,4 @@
-# Financieel rekencontract 1.2.0
+# Financieel rekencontract 2.0.0
 
 Status: normatief voor Vandaag, rapportages en nieuwe resultaat-exports. Tijdzone: `Europe/Amsterdam`.
 
@@ -19,9 +19,9 @@ Dit document beschrijft wat de financiële begrippen betekenen en hoe bedragen r
 | --- | --- |
 | Op betaalrekeningen | Actuele bankstand van alle actieve betaalrekeningen op de peildatum. |
 | Vaste lasten vóór inkomen | Verwachte vaste afschrijvingen vanaf de peildatum tot vóór de gekozen horizon. |
-| Verwachte uitgaven vóór inkomen | Tijdsevenredig deel van de variabele maandbudgetten dat naar verwachting vóór de horizon wordt uitgegeven. |
+| Verwachte uitgaven vóór inkomen | Verwachte dagelijkse uitgaven tot de horizon op basis van het historische uitgaventempo per variabele categorie. |
 | Bewuste reserveringen | Geld dat expliciet apart is gezet en daarom niet vrij beschikbaar is. |
-| Onzekerheidsbuffer | Voorzichtige marge voor geschatte datums of een inkomensbron met beperkte historische zekerheid. |
+| Onzekerheidsbuffer | Voorzichtige marge voor geschatte datums, een inkomensbron met beperkte historische zekerheid of een uitgaventempo op korte historie. |
 | Veilig te besteden | Bankstand min vaste lasten, verwachte uitgaven, bewuste reserveringen en onzekerheidsbuffer tot de horizon. |
 | Binnengekomen | Feitelijke positieve kasstroom in een gekozen historische periode, exclusief interne overboekingen en opname uit sparen/beleggen. |
 | Structurele inkomstenbron | Herhaald of handmatig gepland inkomen dat voor een toekomstige horizon mag worden gebruikt. |
@@ -59,31 +59,32 @@ De onzekerheidsbuffer is reproduceerbaar:
 - 10% van een geschatte vaste last met lage zekerheid;
 - 5% van een geschatte vaste last met gemiddelde zekerheid;
 - nul voor hoge zekerheid of een zelf ingevulde datum;
-- daarnaast twee dagen verwachte budgetuitgaven bij lage inkomenszekerheid of status `Afwijking`, één dag bij gemiddelde zekerheid en nul bij hoge zekerheid;
+- daarnaast twee dagen verwachte uitgaven bij lage inkomenszekerheid of status `Afwijking`, één dag bij gemiddelde zekerheid en nul bij hoge zekerheid;
+- daarnaast 10% van de verwachte uitgaven als het uitgaventempo op minder dan drie afgeronde maanden historie berust (zie hieronder);
 - inkomenszekerheid wordt laag zodra het verschil tussen minimum en maximum minstens 40% van de mediaan is, of de laatste waarneming bij voldoende historie minstens 40% afwijkt. Meer waarnemingen nemen deze bedragsonzekerheid niet weg;
 - dit is een reproduceerbare voorzichtigheidsmarge, geen gekalibreerde voorspelling van betaalvertraging. Een handmatig beheerde bron blijft zelf ingevuld.
 
 De buffer is een aftrekpost in de berekening en wordt apart getoond. Zij wordt dus niet verborgen in een ander bedrag.
 
-## Verwachte uitgaven uit maandbudgetten
+## Verwachte uitgaven uit het uitgaventempo
 
-Per actieve budgetcategorie:
+Per actieve categorie van type `variabele_uitgave` of `reservering`:
 
 ```text
-budgettempo per dag (maand M) = max(gepland in M, 0) / dagen in M   (0 zonder budget voor M)
-historisch tempo per dag = mediaan(werkelijke uitgaven per dag per historische maand)
-verwacht voor periode = Σ per maand M: max(budgettempo M, historisch tempo) × dagen in M tot horizon
+dagtempo in maand M = werkelijke uitgaven in M / dagen in M
+verwacht dagtempo   = mediaan(dagtempo over de laatste zes afgeronde kalendermaanden)
+verwacht voor periode = Σ per categorie: verwacht dagtempo × dagen van peildatum tot horizon
 ```
 
-- Het historische tempo wordt alleen gebruikt met ten minste drie waargenomen afgeronde kalendermaanden, uit maximaal de zes vorige maanden. Maandbedragen worden eerst door het aantal dagen van hun eigen maand gedeeld.
+- Alleen afgeronde kalendermaanden vóór de maand van de peildatum tellen mee, maximaal de zes vorige maanden. Uitgaven in de lopende maand veranderen de verwachting niet.
 - De eerste waargenomen maand van elke actieve rekening wordt als mogelijk onvolledig behandeld. Alleen maanden na de meest recente van die eerste maanden zijn bruikbaar. Dit is een conservatieve datadekkingsregel, geen bewijs van volledige imports.
 - Maanden zonder uitgaven binnen deze periode tellen als nul. Interne overboekingen en gekoppelde interne transacties tellen niet mee.
-- De periode loopt door tot de horizon. Elke kalendermaand gebruikt haar eigen budget; een budget van deze maand wordt niet als budget voor de volgende maand gebruikt.
-- Alle actieve categorieën van type `variabele_uitgave` of `reservering` doen mee, ook zonder maandbudget. Zonder budget telt alleen het historische tempo; een ontbrekend maandplan betekent dus geen verwachte uitgaven van nul.
 - Uitgaven zonder categorie tellen niet mee in het historische tempo.
-- Een opgebruikt of overschreden budget stopt de verwachte uitgaven niet. Een lager resterend budget verlaagt de prognose dus niet automatisch.
-- Het scherm vermeldt hoeveel van de verwachting voortkomt uit een hoger historisch tempo. Die verhoging is onderdeel van de verwachte uitgaven en wordt niet nogmaals afgetrokken. De CSV bevat dezelfde verhoging als metadata.
-- Dit is een verwachting, geen reeds gemaakte uitgave of expliciete reservering. Zonder betrouwbare historie gebruikt de berekening het budgettempo; zonder historie én zonder budget is de verwachting voor die categorie nul.
+- De periode loopt door tot de horizon, ook over de maandgrens; de inkomensdag zelf telt niet mee.
+- Zijn er minder dan drie bruikbare maanden, dan gebruikt de berekening de beschikbare één of twee maanden. Het tempo wordt dus niet op nul gezet zolang er data is. De onzekerheidsbuffer krijgt dan 10% van de verwachte uitgaven extra (lagere zekerheid).
+- Zonder enige bruikbare historie is de verwachting nul.
+- Dit is een verwachting, geen reeds gemaakte uitgave of expliciete reservering.
+- Budgetten bestaan sinds versie 2.0.0 niet meer en spelen geen rol in de berekening.
 
 ## Categoriecontract
 
@@ -105,18 +106,16 @@ Alle namen, datums en bedragen hieronder zijn fictieve rekenvoorbeelden.
 
 ### 1. Bijna aan het einde van de maand
 
-Gegevens op 21 september 2026:
+Gegevens op 21 september 2026 voor één variabele categorie:
 
 ```text
-Maandbudgetten gepland                 € 1.500,00
-Deze maand werkelijk uitgegeven         € 900,00
-Onbesteed volgens oude benadering        € 600,00
-Dagen tot volgend inkomen                       3
-Dagen in september                             30
-Verwacht vóór inkomen: 1.500 × 3 / 30    € 150,00
+Dagtempo maart t/m augustus      € 48, € 50, € 52, € 49, € 51, € 60
+Mediaan dagtempo                                        € 50,50
+Dagen tot volgend inkomen                                     3
+Verwacht vóór inkomen: 50,50 × 3                       € 151,50
 ```
 
-De prognose trekt dus €150,00 af en niet het volledige onbestede bedrag van €600,00.
+Hoeveel er in september al is uitgegeven, verandert deze verwachting niet.
 
 ### 2. Reconciliatie van Vandaag
 
@@ -147,9 +146,9 @@ Drie betalingen van €1.000 op 2 januari, 30 januari en 27 februari geven een t
 
 Op 20 februari 2024 zonder herkenbaar volgend inkomen is de horizon 29 februari 2024. De interface markeert de planning als onvolledig; zij verzint geen salarisdatum.
 
-### 6. Budget opgebruikt en hoger historisch tempo
+### 6. Korte historie
 
-Op 21 september: budget €300, al uitgegeven €450, nog drie dagen tot inkomen. Zonder voldoende historie wordt nog €30 verwacht: €300 / 30 × 3. Dit was in 1.0.0 nul. Bij historische dagtempo's €20, €22 en €200 gebruikt de schatting de mediaan €22 en verwacht zij €66. De historische verhoging is €36 en staat apart toegelicht, binnen de totale aftrek van €66.
+Op 21 september zijn alleen juli en augustus bruikbaar, met dagtempo's €20 en €24. De mediaan is €22; voor drie dagen tot inkomen wordt €66 verwacht. Omdat er minder dan drie maanden historie zijn, komt er €6,60 (10%) bij de onzekerheidsbuffer.
 
 ## Betaaldatums en saldoraming
 
@@ -161,6 +160,14 @@ Op 21 september: budget €300, al uitgegeven €450, nog drie dagen tot inkomen
 - Prognosepunten zijn ramingen voor het einde van de komende zes kalendermaanden. Het restant van de huidige maand telt mee naar rato van de dagen ná de peildatum. Deze tijdsverdeling kan afwijken van echte betaalmomenten; daarvoor dient Vooruit.
 - De spreiding is historische steekproefstandaardafwijking maal de wortel van de tijdshorizon in maanden. Zij heeft geen kanspercentage. Historische foutmaten toetsen één maandstap, niet de nauwkeurigheid over zes maanden.
 - Ontbrekende, verschillende, toekomstige of meer dan zeven dagen oude saldodatums en ontbrekende transactiehistorie leiden tot zichtbare meldingen. Historische saldi zijn reconstructies uit de huidige stand, geen bewezen historische bankafschriften.
+
+## Verschil met versie 1.2.0
+
+1. Budgetten zijn uit het product verwijderd. Verwachte uitgaven gebruiken alleen nog de mediaan van het historische dagtempo per variabele categorie over de laatste zes afgeronde maanden; er is geen budgettempo en geen afzonderlijke "historische verhoging" meer.
+2. Met één of twee maanden historie wordt dat korte tempo gebruikt in plaats van nul, met een extra onzekerheidsbuffer van 10% van de verwachte uitgaven.
+3. Het veld `expectedBudgetExpenses` heet nu `expectedVariableExpenses`; `budgetHistoryAdjustment` vervalt.
+
+De hoofdformule voor veilig te besteden blijft gelijk. Omdat de betekenis van een invoercomponent wijzigt, vermelden scherm en exports versie 2.0.0. Exports met 1.2.0 blijven de toenmalige definities volgen.
 
 ## Verschil met versie 1.1.0
 
@@ -188,7 +195,7 @@ De hoofdformule voor veilig te besteden blijft gelijk. De betekenis van de invoe
 
 ## Exportcontract
 
-- Financiële resultaat-CSV’s vermelden `Rekencontract;1.2.0`.
+- Financiële resultaat-CSV’s vermelden `Rekencontract;2.0.0`.
 - De volledige JSON-back-up en transactie-CSV vermelden dezelfde contractversie als metadata, los van de back-up-schemaversie.
 - De back-up-schemaversie beschrijft herstelcompatibiliteit; de rekencontractversie beschrijft de betekenis van financiële uitkomsten.
 - Een betekeniswijziging vereist een nieuwe contractversie en bijgewerkte voorbeelden en tests.

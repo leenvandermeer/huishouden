@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireMutableUser, requireUser } from "@/modules/auth/service";
+import { requireMutableUser } from "@/modules/auth/service";
 import type { AccountType, Frequency } from "@/modules/finance/types";
 import {
   applyAllCategorizationRules,
@@ -13,14 +13,7 @@ import {
   archiveFixedExpense,
   bulkUpdateTransactionCategory,
   classifyFixedExpenseTransactions,
-  copyBudgetPlan,
   createAccountRecord,
-  DEFAULT_TRANSACTION_COLUMNS,
-  deleteBudgetRecord,
-  deleteAnnualBudgetRecord,
-  getSavedFiltersFromDatabase,
-  getBudgetsFromDatabase,
-  getFinanceDatasetFromDatabase,
   installMarketMappingPreset,
   ignoreFixedExpenseCandidate,
   ignoreRecurringIncomeCandidate,
@@ -28,7 +21,6 @@ import {
   resolveCounterAccountKeyFromDatabase,
   saveCategorizationRule,
   saveCategoryRecord,
-  saveTransactionColumnsToDatabase,
   savePlannedCashEvent,
   deletePlannedCashEvent,
   skipForecastEvent,
@@ -37,9 +29,6 @@ import {
   updateAccountDetails,
   updateAccountBalance,
   undoImport,
-  upsertBudget,
-  upsertAnnualBudget,
-  upsertBudgetPlan,
   upsertFixedExpense,
   upsertRecurringIncome,
   upsertMonthClosure,
@@ -47,11 +36,10 @@ import {
   updateTransactionCategory,
   writeAuditLog,
   type TransactionKindFilter,
-  type TransactionOptionalColumn,
   type TransactionSearchFilters,
 } from "./repository";
 import type { CategorizationRuleScope, Category } from "./types";
-import { getBudgetSuggestions, isReportPeriodType, isValidReportPeriod, parseBudgetSuggestionWindow } from "./reporting";
+import { isReportPeriodType, isValidReportPeriod } from "./reporting";
 
 export async function changeTransactionCategory(formData: FormData) {
   const user = await requireMutableUser();
@@ -66,7 +54,6 @@ export async function changeTransactionCategory(formData: FormData) {
   await writeAuditLog({ actorUserId: user.id, eventType: "transaction.category_changed", entityType: "transaction", entityId: transactionId, details: { categoryId, saveRule, rulePattern, ruleScope } });
   revalidatePath("/");
   revalidatePath("/transacties");
-  revalidatePath("/budgetten");
   revalidatePath("/rapportages");
   revalidatePath("/categoriseren");
 }
@@ -102,110 +89,6 @@ export async function bulkChangeTransactionCategory(formData: FormData) {
   redirect(returnTo);
 }
 
-export async function saveBudget(formData: FormData) {
-  const user = await requireMutableUser();
-  const month = String(formData.get("month") ?? "");
-  const categoryId = String(formData.get("categoryId") ?? "");
-  const planned = parseAmount(formData.get("planned"));
-  const rollover = formData.get("rollover") === "on";
-  const metadataProvided = formData.has("note") || formData.has("exceptionAccepted");
-  const note = String(formData.get("note") ?? "").trim().slice(0, 500);
-  const exceptionAccepted = formData.get("exceptionAccepted") === "on";
-  if (!month || !categoryId || planned <= 0) return;
-
-  await upsertBudget({ month, categoryId, planned, rollover, note: note || null, exceptionAccepted, metadataProvided });
-  await writeAuditLog({ actorUserId: user.id, eventType: "budget.saved", entityType: "budget", entityId: `${month}:${categoryId}`, details: { month, categoryId, planned, rollover, note: note || null, exceptionAccepted } });
-  revalidatePath("/");
-  revalidatePath("/budgetten");
-  revalidatePath("/rapportages");
-}
-
-export async function saveAnnualBudget(formData: FormData) {
-  const user = await requireMutableUser();
-  const year = Number(formData.get("year"));
-  const categoryId = String(formData.get("categoryId") ?? "");
-  const planned = parseAmount(formData.get("planned"));
-  if (!Number.isInteger(year) || year < 2000 || year > 2200 || !categoryId || planned <= 0) return;
-
-  await upsertAnnualBudget({ year, categoryId, planned });
-  await writeAuditLog({ actorUserId: user.id, eventType: "annual_budget.saved", entityType: "annual_budget", entityId: `${year}:${categoryId}`, details: { year, categoryId, planned } });
-  revalidatePath("/budgetten");
-  revalidatePath("/rapportages");
-  redirect(`/budgetten?view=jaar&year=${year}`);
-}
-
-export async function deleteAnnualBudget(formData: FormData) {
-  const user = await requireMutableUser();
-  const year = Number(formData.get("year"));
-  const categoryId = String(formData.get("categoryId") ?? "");
-  if (!Number.isInteger(year) || !categoryId) return;
-
-  await deleteAnnualBudgetRecord({ year, categoryId });
-  await writeAuditLog({ actorUserId: user.id, eventType: "annual_budget.deleted", entityType: "annual_budget", entityId: `${year}:${categoryId}`, details: { year, categoryId } });
-  revalidatePath("/budgetten");
-  redirect(`/budgetten?view=jaar&year=${year}`);
-}
-
-export async function applyBudgetSuggestions(formData: FormData) {
-  const user = await requireMutableUser();
-  const month = String(formData.get("month") ?? "");
-  const suggestionMonths = parseBudgetSuggestionWindow(formData.get("suggestionMonths"));
-  if (!/^\d{4}-\d{2}$/.test(month)) return;
-
-  const [dataset, budgets] = await Promise.all([getFinanceDatasetFromDatabase(), getBudgetsFromDatabase(month)]);
-  const existing = new Set(budgets.filter((budget) => budget.planned > 0).map((budget) => budget.categoryId));
-  const variableCategoryIds = new Set(dataset.categories.filter((category) => !category.validTo && category.kind === "variabele_uitgave").map((category) => category.id));
-  const proposals = getBudgetSuggestions(dataset.transactions, dataset.categories, month, suggestionMonths)
-    .filter((suggestion) => variableCategoryIds.has(suggestion.categoryId) && !existing.has(suggestion.categoryId))
-    .map((suggestion) => ({ month, categoryId: suggestion.categoryId, planned: suggestion.amount, rollover: false }));
-  const applied = await upsertBudgetPlan(proposals);
-
-  await writeAuditLog({
-    actorUserId: user.id,
-    eventType: "budget.suggestions_applied",
-    entityType: "budget",
-    entityId: month,
-    details: { month, suggestionMonths, applied },
-  });
-  revalidatePath("/");
-  revalidatePath("/dashboard");
-  revalidatePath("/budgetten");
-  redirect(`/budgetten?month=${month}&applied=${applied}&suggestionMonths=${suggestionMonths}`);
-}
-
-export async function deleteBudget(formData: FormData) {
-  const user = await requireMutableUser();
-  const month = String(formData.get("month") ?? "");
-  const categoryId = String(formData.get("categoryId") ?? "");
-  if (!month || !categoryId) return;
-
-  await deleteBudgetRecord({ month, categoryId });
-  await writeAuditLog({ actorUserId: user.id, eventType: "budget.deleted", entityType: "budget", entityId: `${month}:${categoryId}`, details: { month, categoryId } });
-  revalidatePath("/");
-  revalidatePath("/budgetten");
-  revalidatePath("/rapportages");
-}
-
-export async function copyBudget(formData: FormData) {
-  const user = await requireMutableUser();
-  const sourceMonth = String(formData.get("sourceMonth") ?? "");
-  const targetMonth = String(formData.get("targetMonth") ?? "");
-  const suggestionMonths = parseBudgetSuggestionWindow(formData.get("suggestionMonths"));
-  if (!sourceMonth || !targetMonth || sourceMonth === targetMonth || formData.get("confirmCopy") !== "yes") return;
-
-  const result = await copyBudgetPlan({ sourceMonth, targetMonth });
-  await writeAuditLog({
-    actorUserId: user.id,
-    eventType: "budget.copied",
-    entityType: "budget",
-    entityId: `${sourceMonth}:${targetMonth}`,
-    details: { sourceMonth, targetMonth, copied: result.copied },
-  });
-  revalidatePath("/budgetten");
-  revalidatePath("/rapportages");
-  redirect(`/budgetten?month=${targetMonth}&view=instellingen&copied=${result.copied}&source=${sourceMonth}&suggestionMonths=${suggestionMonths}`);
-}
-
 export async function saveMonthClosure(formData: FormData) {
   const user = await requireMutableUser();
   const month = String(formData.get("month") ?? "");
@@ -219,7 +102,6 @@ export async function saveMonthClosure(formData: FormData) {
   await writeAuditLog({ actorUserId: user.id, eventType: closed ? "month.closed" : "month.reopened", entityType: "month", entityId: month, details: { month, note } });
   revalidatePath("/");
   revalidatePath("/dashboard");
-  revalidatePath("/budgetten");
   revalidatePath("/rapportages");
   redirect(`/rapportages?periodType=${periodType}&period=${month}&view=${view}`);
 }
@@ -260,7 +142,6 @@ export async function rollbackImport(formData: FormData) {
   revalidatePath("/importeren");
   revalidatePath("/transacties");
   revalidatePath("/categoriseren");
-  revalidatePath("/budgetten");
   revalidatePath("/rapportages");
   revalidatePath("/rekeningen");
   revalidatePath("/vermogen");
@@ -288,7 +169,6 @@ export async function saveFixedExpense(formData: FormData) {
   revalidatePath("/");
   revalidatePath("/dashboard");
   revalidatePath("/transacties");
-  revalidatePath("/budgetten");
   revalidatePath("/vaste-lasten");
   revalidatePath("/rapportages");
 }
@@ -377,7 +257,6 @@ export async function saveCategory(formData: FormData) {
   revalidatePath("/");
   revalidatePath("/categorieen");
   revalidatePath("/transacties");
-  revalidatePath("/budgetten");
   revalidatePath("/vaste-lasten");
 }
 
@@ -391,7 +270,6 @@ export async function deleteCategory(formData: FormData) {
   revalidatePath("/");
   revalidatePath("/categorieen");
   revalidatePath("/transacties");
-  revalidatePath("/budgetten");
   revalidatePath("/vaste-lasten");
 }
 
@@ -428,7 +306,6 @@ export async function applyRules() {
   revalidatePath("/mappingregels");
   revalidatePath("/categorieen");
   revalidatePath("/transacties");
-  revalidatePath("/budgetten");
   revalidatePath("/rapportages");
 }
 
@@ -445,7 +322,6 @@ export async function applyMarketPreset() {
   revalidatePath("/mappingregels");
   revalidatePath("/categorieen");
   revalidatePath("/transacties");
-  revalidatePath("/budgetten");
   revalidatePath("/vaste-lasten");
   revalidatePath("/rapportages");
 }
@@ -622,30 +498,6 @@ function parseTransactionReturnPath(value: FormDataEntryValue | null) {
   return text.startsWith("/transacties") ? text : "/transacties";
 }
 
-export async function saveTransactionFilter(formData: FormData) {
-  const user = await requireMutableUser();
-  const name = String(formData.get("name") ?? "").trim();
-  if (!name) return;
-
-  const filters: Record<string, string> = {};
-  for (const key of ["q", "month", "accountId", "counterAccountKey", "categoryId", "kind", "minAmount", "maxAmount", "mode", "pattern", "confidence", "sortBy", "sortDirection"]) {
-    const value = String(formData.get(key) ?? "").trim();
-    if (value && value !== "alle") filters[key] = value;
-  }
-
-  const { saveFilterToDatabase } = await import("./repository");
-  await saveFilterToDatabase({ userId: user.id, name, filters });
-  revalidatePath("/transacties");
-}
-
-export async function saveTransactionColumns(formData: FormData) {
-  const user = await requireUser();
-  const requested = formData.getAll("column").map(String);
-  const columns = DEFAULT_TRANSACTION_COLUMNS.filter((column) => requested.includes(column)) as TransactionOptionalColumn[];
-  await saveTransactionColumnsToDatabase(user.id, columns);
-  revalidatePath("/transacties");
-}
-
 export async function saveOneOffCashEvent(formData: FormData) {
   const user = await requireMutableUser();
   const label = String(formData.get("label") ?? "").trim();
@@ -710,16 +562,6 @@ export async function undoSkippedForecastOccurrence(formData: FormData) {
   revalidatePath("/dashboard");
 }
 
-export async function deleteTransactionFilter(formData: FormData) {
-  const user = await requireMutableUser();
-  const filterId = String(formData.get("filterId") ?? "").trim();
-  if (!filterId) return;
-
-  const { deleteSavedFilter } = await import("./repository");
-  await deleteSavedFilter({ filterId, userId: user.id });
-  revalidatePath("/transacties");
-}
-
 export async function toggleAccountExcludeFromImport(formData: FormData) {
   const user = await requireMutableUser();
   const accountId = String(formData.get("accountId") ?? "").trim();
@@ -738,7 +580,6 @@ export async function toggleAccountExcludeFromImport(formData: FormData) {
   revalidatePath("/rekeningen");
   revalidatePath("/transacties");
   revalidatePath("/categoriseren");
-  revalidatePath("/budgetten");
   revalidatePath("/rapportages");
   revalidatePath("/sparen");
 }

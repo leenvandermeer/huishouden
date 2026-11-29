@@ -323,28 +323,6 @@ async function main() {
       );
     }
 
-    // Monthly budgets: history plus the next month
-    const budgetPlan: Record<string, number> = {
-      boodschappen: 900, horeca: 150, brandstof: 180, webwinkels: 120, "kleding-sport": 160, "huis-tuin": 100,
-      zakgeld: 25, "kinderen-opleiding": 290, parkeren: 20, "openbaar-vervoer": 30, zorgkosten: 60, vakantie: 0,
-    };
-    for (let cursor = new Date(start); cursor <= new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1)); cursor.setUTCMonth(cursor.getUTCMonth() + 1)) {
-      const month = monthKey(cursor);
-      for (const [categoryId, planned] of Object.entries(budgetPlan)) {
-        const amount = categoryId === "vakantie" ? (cursor.getUTCMonth() === 6 ? 1800 : 0) : planned;
-        if (!amount) continue;
-        const actual = -transactions.filter((t) => t.categoryId === categoryId && t.date.startsWith(month)).reduce((sum, t) => sum + t.amount, 0);
-        await client.query(
-          "insert into budgets (id, month, category_id, planned_amount, actual_amount, rollover) values ($1, $2, $3, $4, $5, false)",
-          [`bud_demo_${month}_${categoryId}`, month, categoryId, amount, Math.max(0, Math.round(actual * 100) / 100)],
-        );
-      }
-    }
-    await client.query(
-      "insert into annual_budgets (id, year, category_id, planned_amount) values ('abud_demo_vakantie', $1, 'vakantie', 2200), ('abud_demo_auto', $1, 'auto-onderhoud', 1100)",
-      [today.getUTCFullYear()],
-    );
-
     // Fixed expenses and recurring income for forecasting
     const nextDay = (day: number) => {
       const candidate = ymd(today.getUTCFullYear(), today.getUTCMonth(), day);

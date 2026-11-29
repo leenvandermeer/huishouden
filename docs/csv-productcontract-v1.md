@@ -1,4 +1,4 @@
-# CSV-productcontract 1.0
+# CSV-productcontract 1.1
 
 Status: normatief voor resultaat- en selectie-exports. Het JSON-back-upformaat heeft een eigen schemaversie en valt niet onder dit kolomcontract.
 
@@ -49,6 +49,8 @@ Een verschil groter dan €0,01 tussen scherm en CSV blokkeert een release.
 
 De export bevat dezelfde samenvatting als het scherm: direct beschikbaar, gereserveerd, lange termijn, schulden en netto vermogen. Iedere rekeningregel vermeldt type, groep, saldo, peildatum, saldobron, kwaliteitsstatus, saldoverschil, laatste import en laatste transactie. Schulden worden als negatieve rekeningstand opgenomen; interne overboekingen veranderen het netto totaal niet.
 
-## Rekencontract 1.2.0
+## Rekencontract 2.0.0 en versie 1.1
 
-Financiële metadata gebruikt rekencontract 1.2.0. De kolommen blijven gelijk. De bron voor verwachte uitgaven in Vandaag is `budgets_and_spending_history`; metadata `# budget_history_adjustment` vermeldt de historische verhoging die al in de aftrek is opgenomen. Die metadata is geen extra aftrekpost.
+Financiële metadata gebruikt rekencontract 2.0.0. De kolommen blijven gelijk. De bron voor verwachte uitgaven in Vandaag heet `spending_history`: het historische uitgaventempo, zonder budgetten.
+
+Verschil met versie 1.0: de bronwaarde `budgets_and_spending_history` is `spending_history` geworden en de metadataregel `# budget_history_adjustment` vervalt, omdat budgetten uit het product zijn verwijderd. Kolommen en hun volgorde zijn ongewijzigd; daarom is dit een kleine versieverhoging.

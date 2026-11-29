@@ -156,7 +156,7 @@ function MobileMenuContent({ pathname, user, onNavigate }: { pathname: string; u
   const menuGroups: Array<{ label: string; items: NavigationItem[] }> = [
     {
       label: "Geldzaken",
-      items: itemsFor(["/vermogen", "/budgetten", "/vaste-lasten", "/transacties", "/rekeningen", "/categoriseren", ...(canMutate ? ["/importeren"] : [])]),
+      items: itemsFor(["/vermogen", "/vaste-lasten", "/transacties", "/rekeningen", ...(canMutate ? ["/importeren"] : [])]),
     },
     {
       label: "Instellingen",

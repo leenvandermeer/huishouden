@@ -48,7 +48,7 @@ export async function getProductHealth(): Promise<ProductHealth> {
            'transaction.category_changed', 'transaction.category_bulk_changed',
            'fixed_expense.saved', 'fixed_expense_candidate.ignored',
            'recurring_income.saved', 'recurring_income_candidate.ignored',
-           'account.balance_saved', 'budget.saved'
+           'account.balance_saved'
          )`,
     ),
   ]);

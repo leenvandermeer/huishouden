@@ -8,9 +8,6 @@ const restoreTables = {
   categories: ["id", "name", "parent", "kind", "valid_from", "valid_to", "created_at"],
   imports: ["id", "source_bank", "filename", "file_hash", "transaction_count", "account_count", "imported_at"],
   transactions: ["id", "account_id", "import_id", "booked_at", "counterparty", "counter_account", "description", "amount", "category_id", "kind", "transaction_hash", "internal_transfer_group", "rule_applied", "created_at"],
-  budgets: ["id", "month", "category_id", "planned_amount", "actual_amount", "rollover", "note", "exception_accepted", "created_at"],
-  annual_budgets: ["id", "year", "category_id", "planned_amount", "created_at", "updated_at"],
-  hidden_budget_items: ["month", "category_id", "created_at"],
   pots: ["id", "account_id", "name", "target_amount", "current_amount", "target_date", "monthly_reservation", "created_at"],
   fixed_expenses: ["id", "supplier", "category_id", "amount", "previous_amount", "frequency", "next_due_on", "valid_from", "valid_to", "created_at"],
   recurring_incomes: ["id", "label", "amount", "frequency", "next_expected_on", "valid_from", "valid_to", "created_at", "updated_at"],
@@ -25,8 +22,14 @@ const restoreTables = {
 type RestoreTable = keyof typeof restoreTables;
 type RestoreRow = Record<string, unknown>;
 
+/**
+ * Budgets are no longer part of the product. Their tables still exist in the
+ * database and reference categories, so they are emptied whenever categories
+ * are replaced. Budget keys in older back-ups are ignored.
+ */
+const LEGACY_BUDGET_TABLES = ["hidden_budget_items", "annual_budgets", "budgets"] as const;
+
 export const RESTORE_SECTIONS = {
-  budgets: { label: "Budgetten", tables: ["budgets", "annual_budgets", "hidden_budget_items"] },
   planning: { label: "Planning en vaste lasten", tables: ["pots", "fixed_expenses", "recurring_incomes", "planned_cash_events", "forecast_event_skips"] },
   rules: { label: "Categorisatieregels", tables: ["categorization_rules", "ignored_suggestions"] },
   reports: { label: "Rapportstatussen", tables: ["report_signal_statuses"] },
@@ -38,7 +41,6 @@ export type RestoreSection = keyof typeof RESTORE_SECTIONS;
 
 const restoreKeys: Record<RestoreTable, readonly string[]> = {
   accounts: ["id"], account_balance_observations: ["id"], categories: ["id"], imports: ["id"], transactions: ["id"],
-  budgets: ["month", "category_id"], annual_budgets: ["year", "category_id"], hidden_budget_items: ["month", "category_id"],
   pots: ["id"], fixed_expenses: ["id"], recurring_incomes: ["id"], planned_cash_events: ["id"], forecast_event_skips: ["id"],
   report_signal_statuses: ["period_type", "period", "signal_id"], ignored_suggestions: ["id"], categorization_rules: ["id"], audit_log: ["id"],
 };
@@ -54,7 +56,7 @@ export interface RestoreSummary {
   integrity: "verified" | "legacy";
 }
 
-interface RestoreSnapshot {
+export interface RestoreSnapshot {
   manifest: {
     application: string;
     schemaVersion: string;
@@ -67,7 +69,8 @@ interface RestoreSnapshot {
 }
 
 export function parseRestoreSections(values: FormDataEntryValue[]): RestoreSection[] {
-  const sections = values.filter((value): value is RestoreSection => typeof value === "string" && value in RESTORE_SECTIONS);
+  const sections = values.filter((value): value is RestoreSection => typeof value === "string" && Object.hasOwn(RESTORE_SECTIONS, value));
+  if (values.length && !sections.length) throw new Error("Dit onderdeel kan niet (meer) worden hersteld.");
   if (sections.includes("all")) return ["all"];
   return [...new Set(sections.length ? sections : ["all"])] as RestoreSection[];
 }
@@ -76,9 +79,15 @@ export function restoreVerificationChecksum(checksum: string, sections: RestoreS
   return checksumJson({ checksum, sections: [...sections].sort() });
 }
 
-export async function previewRestoreSnapshot(rawJson: string, selectedSections: RestoreSection[] = ["all"]): Promise<RestoreSummary> {
+/** Parse and validate a back-up without touching the database. */
+export function prepareRestoreSnapshot(rawJson: string): RestoreSnapshot {
   const snapshot = parseRestoreSnapshot(rawJson);
   validateRestoreSnapshot(snapshot);
+  return snapshot;
+}
+
+export async function previewRestoreSnapshot(rawJson: string, selectedSections: RestoreSection[] = ["all"]): Promise<RestoreSummary> {
+  const snapshot = prepareRestoreSnapshot(rawJson);
   return {
     application: snapshot.manifest.application,
     schemaVersion: snapshot.manifest.schemaVersion,
@@ -92,8 +101,7 @@ export async function previewRestoreSnapshot(rawJson: string, selectedSections: 
 }
 
 export async function restoreSnapshot(rawJson: string, selectedSections: RestoreSection[] = ["all"]): Promise<RestoreSummary> {
-  const snapshot = parseRestoreSnapshot(rawJson);
-  validateRestoreSnapshot(snapshot);
+  const snapshot = prepareRestoreSnapshot(rawJson);
   const before = await buildTableSummary(snapshot, selectedSections);
   const tables = selectedTables(selectedSections);
   const pool = getPool();
@@ -101,8 +109,7 @@ export async function restoreSnapshot(rawJson: string, selectedSections: Restore
 
   try {
     await client.query("begin");
-    await deleteFinanceTables(client, tables);
-    await insertFinanceTables(client, snapshot, tables);
+    await applyRestore(client, snapshot, tables);
     await client.query("commit");
   } catch (error) {
     await client.query("rollback");
@@ -143,13 +150,11 @@ function validateRestoreSnapshot(snapshot: RestoreSnapshot) {
   if (snapshot.manifest.schemaVersion !== "1") throw new Error(`Schema-versie ${snapshot.manifest.schemaVersion} wordt niet ondersteund.`);
   if (!snapshot.manifest.exportedAt) throw new Error("Exportdatum ontbreekt in manifest.");
   const originalChecksumMatches = !snapshot.manifest.checksum || snapshot.manifest.checksum === backupDataChecksum(snapshot.data);
-  snapshot.data.hidden_budget_items ??= [];
   snapshot.data.ignored_suggestions ??= [];
   snapshot.data.recurring_incomes ??= [];
   snapshot.data.planned_cash_events ??= [];
   snapshot.data.forecast_event_skips ??= [];
   snapshot.data.report_signal_statuses ??= [];
-  snapshot.data.annual_budgets ??= [];
   snapshot.data.account_balance_observations ??= [];
   for (const fixedExpense of snapshot.data.fixed_expenses ?? []) {
     fixedExpense.next_due_on ??= null;
@@ -157,21 +162,15 @@ function validateRestoreSnapshot(snapshot: RestoreSnapshot) {
   for (const transaction of snapshot.data.transactions ?? []) {
     transaction.counter_account ??= null;
   }
-  for (const budget of snapshot.data.budgets ?? []) {
-    budget.note ??= null;
-    budget.exception_accepted ??= false;
-  }
   for (const rule of snapshot.data.categorization_rules ?? []) {
     rule.match_scope ??= "counterparty_description";
   }
   snapshot.manifest.tables ??= {};
-  snapshot.manifest.tables.hidden_budget_items ??= { rows: snapshot.data.hidden_budget_items.length };
   snapshot.manifest.tables.ignored_suggestions ??= { rows: snapshot.data.ignored_suggestions.length };
   snapshot.manifest.tables.recurring_incomes ??= { rows: snapshot.data.recurring_incomes.length };
   snapshot.manifest.tables.planned_cash_events ??= { rows: snapshot.data.planned_cash_events.length };
   snapshot.manifest.tables.forecast_event_skips ??= { rows: snapshot.data.forecast_event_skips.length };
   snapshot.manifest.tables.report_signal_statuses ??= { rows: snapshot.data.report_signal_statuses.length };
-  snapshot.manifest.tables.annual_budgets ??= { rows: snapshot.data.annual_budgets.length };
   snapshot.manifest.tables.account_balance_observations ??= { rows: snapshot.data.account_balance_observations.length };
 
   for (const table of restoreTableNames()) {
@@ -210,16 +209,31 @@ async function buildTableSummary(snapshot: RestoreSnapshot, sections: RestoreSec
   return Object.fromEntries(entries) as RestoreSummary["tables"];
 }
 
-async function deleteFinanceTables(client: PoolClient, selected: RestoreTable[]) {
+type RestoreClient = Pick<PoolClient, "query">;
+
+/** Replace the selected tables with the back-up rows. Runs inside the caller's transaction. */
+export async function applyRestore(client: RestoreClient, snapshot: RestoreSnapshot, tables: RestoreTable[]) {
+  await deleteFinanceTables(client, tables);
+  await insertFinanceTables(client, snapshot, tables);
+}
+
+export function restoreTablesForSections(sections: RestoreSection[]) {
+  return selectedTables(sections);
+}
+
+async function deleteFinanceTables(client: RestoreClient, selected: RestoreTable[]) {
   const selectedSet = new Set(selected);
-  for (const table of ["audit_log", "report_signal_statuses", "forecast_event_skips", "planned_cash_events", "categorization_rules", "ignored_suggestions", "recurring_incomes", "fixed_expenses", "pots", "hidden_budget_items", "annual_budgets", "budgets", "account_balance_observations", "transactions", "imports", "categories", "accounts"] as RestoreTable[]) {
+  if (selectedSet.has("categories")) {
+    for (const table of LEGACY_BUDGET_TABLES) await client.query(`delete from ${table}`);
+  }
+  for (const table of ["audit_log", "report_signal_statuses", "forecast_event_skips", "planned_cash_events", "categorization_rules", "ignored_suggestions", "recurring_incomes", "fixed_expenses", "pots", "account_balance_observations", "transactions", "imports", "categories", "accounts"] as RestoreTable[]) {
     if (selectedSet.has(table)) await client.query(`delete from ${table}`);
   }
 }
 
-async function insertFinanceTables(client: PoolClient, snapshot: RestoreSnapshot, selected: RestoreTable[]) {
+async function insertFinanceTables(client: RestoreClient, snapshot: RestoreSnapshot, selected: RestoreTable[]) {
   const selectedSet = new Set(selected);
-  for (const table of ["accounts", "categories", "imports", "transactions", "account_balance_observations", "budgets", "annual_budgets", "hidden_budget_items", "pots", "fixed_expenses", "recurring_incomes", "planned_cash_events", "forecast_event_skips", "ignored_suggestions", "categorization_rules", "report_signal_statuses", "audit_log"] as RestoreTable[]) {
+  for (const table of ["accounts", "categories", "imports", "transactions", "account_balance_observations", "pots", "fixed_expenses", "recurring_incomes", "planned_cash_events", "forecast_event_skips", "ignored_suggestions", "categorization_rules", "report_signal_statuses", "audit_log"] as RestoreTable[]) {
     if (!selectedSet.has(table)) continue;
     const columns = restoreTables[table];
     for (const row of snapshot.data[table]) {

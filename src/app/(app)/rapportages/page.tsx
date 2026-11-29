@@ -4,7 +4,7 @@ import { Button, ButtonLink, FieldLabel, Input, PageHeader, PeriodPager, Select,
 import { ReadonlyNotice } from "@/components/finance/readonly-notice";
 import { ReportNavigation } from "@/components/finance/report-navigation";
 import { formatCurrency } from "@/lib/format";
-import { getBudgets, getFinanceDataset, getReportSignalStatuses } from "@/modules/finance/data-source";
+import { getFinanceDataset, getReportSignalStatuses } from "@/modules/finance/data-source";
 import { requireUser } from "@/modules/auth/service";
 import { setReportSignalStatus } from "@/modules/finance/actions";
 import { moneyFlowLabels, resultLabel, resultStatus } from "@/modules/finance/ux-labels";
@@ -66,13 +66,10 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   const selectedPeriodIndex = periods.indexOf(selectedPeriod);
   const previousPeriod = selectedPeriodIndex >= 0 ? periods[selectedPeriodIndex + 1] : undefined;
   const nextPeriod = selectedPeriodIndex > 0 ? periods[selectedPeriodIndex - 1] : undefined;
-  const [budgets, signalStatuses] = await Promise.all([
-    getBudgets(periodType === "month" ? selectedPeriod : undefined),
-    selectedView === "acties" ? getReportSignalStatuses(selectedPeriod, periodType) : Promise.resolve([]),
-  ]);
+  const signalStatuses = selectedView === "acties" ? await getReportSignalStatuses(selectedPeriod, periodType) : [];
   const currentView = reportViews.find((view) => view.id === selectedView) ?? reportViews[0];
   const cashflow = getCashflowByPeriod(dataset.transactions, periodType);
-  const budgetPeriodRows = cashflow.map((row) => ({
+  const periodRows = cashflow.map((row) => ({
     period: row.period,
     label: getReportPeriodLabel(row.period, periodType),
     totals: {
@@ -86,8 +83,8 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
     },
   }));
   const privateExpenseReport = getPrivateExpenseReport(dataset.transactions, dataset.categories, selectedPeriod, referenceWindow, periodType);
-  const explanations = getReportExplanations(dataset.transactions, dataset.categories, budgets, selectedPeriod, periodType, referenceWindow);
-  const narrative = getReportNarrative(dataset.transactions, dataset.categories, budgets, selectedPeriod, periodType, referenceWindow);
+  const explanations = getReportExplanations(dataset.transactions, dataset.categories, selectedPeriod, periodType, referenceWindow);
+  const narrative = getReportNarrative(dataset.transactions, dataset.categories, selectedPeriod, periodType, referenceWindow);
   const referenceLabel = privateExpenseReport.referenceMonths.length
     ? `Gem. ${privateExpenseReport.referenceMonths.length} ${privateExpenseReport.referenceMonths.length === 1 ? "periode" : "periodes"}`
     : "Geen historie";
@@ -100,7 +97,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   const withdrawalsSection = privateExpenseReport.sections.find((section) => section.id === "withdrawals");
   const savingsMutationRows = buildSavingsMutationRows(savingsSection?.rows ?? [], withdrawalsSection?.rows ?? []);
   const actionSignals = mergeActionSignalStatuses(
-    selectedView === "acties" ? getActionSignals(dataset.transactions, dataset.categories, budgets, selectedPeriod, periodType) : [],
+    selectedView === "acties" ? getActionSignals(dataset.transactions, dataset.categories, selectedPeriod, periodType) : [],
     signalStatuses,
   );
   const periodTypeLabel = getReportPeriodTypeLabel(periodType);
@@ -271,7 +268,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
           <h2 className="mt-1 text-base font-normal text-[var(--color-text)]">Vergelijk {periodTypePlural}</h2>
         </div>
         <div className="grid gap-2 p-4 md:hidden">
-          {budgetPeriodRows.map((row) => {
+          {periodRows.map((row) => {
             const rowIncome = row.totals.income + row.totals.incomingAdjustments;
             const rowOutgoing = row.totals.spendableExpenses;
             const rowWithdrawals = row.totals.withdrawals;
@@ -313,7 +310,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {budgetPeriodRows.map((row) => {
+              {periodRows.map((row) => {
                 const rowIncome = row.totals.income + row.totals.incomingAdjustments;
                 const rowOutgoing = row.totals.spendableExpenses;
                 const rowWithdrawals = row.totals.withdrawals;
@@ -374,7 +371,7 @@ function ReportActionPanel({ signals, canMutate, period, periodType, referenceWi
     <section className="mb-8" aria-labelledby="report-actions-title">
       <div className="section-head">
         <h2 id="report-actions-title">Wat verdient aandacht?</h2>
-        <p>Signalen komen alleen uit transacties, budgetten en bekende patronen. Een status verandert geen financiële data.</p>
+        <p>Signalen komen alleen uit transacties en bekende patronen. Een status verandert geen financiële data.</p>
       </div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className={labelClass}>Deterministische controle</p>
@@ -454,7 +451,7 @@ function ReportNarrativePanel({ narrative, referenceWindow, periodTypePlural }: 
       <p className={labelClass}>Regelgebaseerde uitleg</p>
       <h2 id="report-narrative-title" className="mt-1.5 text-base font-normal text-[var(--color-text)]">{narrative.title}</h2>
       <p className="mt-3 max-w-4xl font-[family-name:var(--font-serif-house)] text-sm leading-6 text-[var(--color-text)]">{narrative.summary}</p>
-      <p className="mt-3 text-[0.68rem] text-[var(--color-text-muted)]">Berekend uit transacties, budgetten en de vorige {referenceWindow} {periodTypePlural}; er wordt geen externe AI gebruikt.</p>
+      <p className="mt-3 text-[0.68rem] text-[var(--color-text-muted)]">Berekend uit transacties en de vorige {referenceWindow} {periodTypePlural}; er wordt geen externe AI gebruikt.</p>
     </section>
   );
 }

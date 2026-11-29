@@ -35,7 +35,7 @@ export function ScenarioClient({ planning, safeToSpend, safeThrough, canExport }
         <form className="border border-border bg-[var(--color-panel-strong)] p-5 md:p-6" onSubmit={(event) => event.preventDefault()}>
           <p className="text-[0.62rem] uppercase tracking-[0.22em] text-[var(--color-text-muted)]">Invoer</p>
           <h2 className="mt-2 text-base font-medium text-[var(--color-text)]">Welke keuze wil je testen?</h2>
-          <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">Deze invoer verandert geen transacties, budgetten of planning.</p>
+          <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">Deze invoer verandert geen transacties of planning.</p>
           <div className="mt-5 grid gap-4">
             <div><FieldLabel htmlFor="scenario-type">Soort keuze</FieldLabel><Select id="scenario-type" value={type} onChange={(event) => setType(event.target.value as ScenarioType)}><option value="one_off_expense">Eenmalige uitgave</option><option value="monthly_expense">Nieuwe maandlast</option><option value="extra_reservation">Iedere maand extra apart zetten</option><option value="income_change">Inkomen per betaling verandert</option></Select></div>
             <div><FieldLabel htmlFor="scenario-label">Korte naam</FieldLabel><Input id="scenario-label" value={label} maxLength={120} onChange={(event) => setLabel(event.target.value)} /></div>

@@ -15,18 +15,18 @@ test("veilig te besteden reconcileert tot op de cent", () => {
   const result = calculateSafeToSpend({
     paymentBalance: 684.74,
     scheduledExpenses: 110.09,
-    expectedBudgetExpenses: 178,
+    expectedVariableExpenses: 178,
   });
 
   assert.equal(result.contractVersion, FINANCIAL_CONTRACT_VERSION);
   assert.equal(result.safeToSpend, 396.65);
-  assert.equal(result.paymentBalance - result.scheduledExpenses - result.expectedBudgetExpenses - result.explicitReservations - result.uncertaintyMargin, result.safeToSpend);
+  assert.equal(result.paymentBalance - result.scheduledExpenses - result.expectedVariableExpenses - result.explicitReservations - result.uncertaintyMargin, result.safeToSpend);
 });
 
 test("onzekerheidsbuffer dekt onzekere vaste lasten en een mogelijke latere inkomensdag", () => {
   const margin = calculateForecastUncertaintyMargin({
     estimatedExpenses: [{ amount: 100, confidence: "low" }, { amount: 200, confidence: "medium" }, { amount: 300, confidence: "high" }],
-    expectedBudgetExpenses: 150,
+    expectedVariableExpenses: 150,
     daysUntilHorizon: 3,
     incomeConfidence: "low",
   });
@@ -42,8 +42,8 @@ test("betalingen gaan op dezelfde dag vóór inkomen", () => {
 });
 
 test("aftrekposten kunnen de veilige ruimte negatief maken maar nooit zelf negatief zijn", () => {
-  const result = calculateSafeToSpend({ paymentBalance: 50, scheduledExpenses: 80, expectedBudgetExpenses: -10, explicitReservations: 5 });
-  assert.equal(result.expectedBudgetExpenses, 0);
+  const result = calculateSafeToSpend({ paymentBalance: 50, scheduledExpenses: 80, expectedVariableExpenses: -10, explicitReservations: 5 });
+  assert.equal(result.expectedVariableExpenses, 0);
   assert.equal(result.safeToSpend, -35);
 });
 
@@ -62,6 +62,11 @@ test("categoriecontract houdt inkomen, sparen en beleggen uit elkaar", () => {
 
 
 test("inkomensafwijking krijgt een buffer ook als een bron hoge zekerheid doorgeeft", () => {
-  assert.equal(calculateForecastUncertaintyMargin({ estimatedExpenses: [], expectedBudgetExpenses: 150, daysUntilHorizon: 3, incomeConfidence: "high", incomeStatus: "deviation" }), 100);
-  assert.equal(calculateForecastUncertaintyMargin({ estimatedExpenses: [], expectedBudgetExpenses: 150, daysUntilHorizon: 3, incomeConfidence: "high", incomeStatus: "manual" }), 0);
+  assert.equal(calculateForecastUncertaintyMargin({ estimatedExpenses: [], expectedVariableExpenses: 150, daysUntilHorizon: 3, incomeConfidence: "high", incomeStatus: "deviation" }), 100);
+  assert.equal(calculateForecastUncertaintyMargin({ estimatedExpenses: [], expectedVariableExpenses: 150, daysUntilHorizon: 3, incomeConfidence: "high", incomeStatus: "manual" }), 0);
+});
+
+test("een uitgaventempo op minder dan drie maanden historie krijgt een extra buffer", () => {
+  assert.equal(calculateForecastUncertaintyMargin({ estimatedExpenses: [], expectedVariableExpenses: 150, daysUntilHorizon: 3, limitedSpendingHistory: true }), 15);
+  assert.equal(calculateForecastUncertaintyMargin({ estimatedExpenses: [], expectedVariableExpenses: 150, daysUntilHorizon: 3, limitedSpendingHistory: false }), 0);
 });
