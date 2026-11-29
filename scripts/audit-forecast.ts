@@ -19,9 +19,20 @@ async function main() {
     assert.ok([today.paymentBalance, today.scheduledExpenses, today.expectedVariableExpenses,
       today.explicitReservations, today.uncertaintyMargin, today.availableToSpend,
       balance.currentBalance, balance.forecastEnd, balance.avgMonthlyNet, balance.volatility].every(Number.isFinite));
-    const recomputed = calculateSafeToSpend({ ...today, lowPointDate: today.lowPoint.date });
+    // Rekencontract 3.1: min(Bpre(H) − S₀, laagste punt) − buffer; the bridge must add up exactly.
+    const recomputed = calculateSafeToSpend({ ...today, lowPointBalance: today.lowPoint.balance, lowPointDate: today.lowPoint.date });
     assert.equal(today.availableToSpend, recomputed.safeToSpend);
-    assert.equal(today.lowPoint.balance, recomputed.lowPoint.balance);
+    assert.equal(today.cycleSurplus, recomputed.bridge.cycleSurplus);
+    assert.equal(today.liquidityLimit, recomputed.bridge.liquidityLimit);
+    assert.equal(today.limitedBy, recomputed.limitedBy);
+    const cents = (value: number) => Math.round(value * 100);
+    assert.equal(cents(today.expectedIncome) - cents(today.scheduledExpenses) - cents(today.explicitReservations) - cents(today.expectedVariableExpenses) - cents(today.liquidityLimit) - cents(today.uncertaintyMargin), cents(today.availableToSpend));
+    // The current balance is a buffer, never spending room.
+    // The cycle is [asOf, H): Bpre(H) is the balance at the end of day H − 1.
+    const horizonIndex = today.days.findIndex((day) => day.date === today.horizon.date);
+    assert.ok(horizonIndex > 0);
+    assert.equal(cents(today.days[horizonIndex - 1].end) - cents(today.paymentBalance), cents(today.cycleSurplus));
+    assert.ok(today.lowPoint.date < today.horizon.date);
     // Vandaag and Planning share one engine and must show the same number.
     assert.equal(planning.model.safeToSpend, today.availableToSpend);
     assert.equal(today.calculationVersion, FINANCIAL_CONTRACT_VERSION);

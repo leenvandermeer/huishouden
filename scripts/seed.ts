@@ -1,7 +1,7 @@
 import { requireEnvironment } from "./environment";
 import { hash } from "@node-rs/argon2";
 import { Pool } from "pg";
-import { defaultCategories } from "../src/modules/finance/default-categories";
+import { defaultCategories, INSERT_MISSING_CATEGORY_SQL } from "../src/modules/finance/default-categories";
 import { marketCategories, marketMappingRules } from "../src/modules/finance/market-mapping";
 
 const databaseUrl = requireEnvironment("DATABASE_URL");
@@ -19,19 +19,17 @@ async function main() {
     await client.query("begin");
 
     for (const category of seedCategories) {
-      await client.query(
-        `insert into categories (id, name, parent, kind)
-         values ($1, $2, $3, $4)
-         on conflict (id) do update set name = excluded.name, parent = excluded.parent, kind = excluded.kind`,
-        [category.id, category.name, category.parent ?? null, category.kind],
-      );
+      // Only missing categories: a deploy never renames, moves or re-activates the household's own structure.
+      await client.query(INSERT_MISSING_CATEGORY_SQL, [category.id, category.name, category.parent ?? null, category.kind]);
     }
 
     for (const rule of seedRules) {
+      // Only missing rules, and never for an archived category: a deploy does not re-activate rules the household switched off.
       await client.query(
         `insert into categorization_rules (id, pattern, category_id, kind, active)
-         values ($1, $2, $3, $4, true)
-         on conflict (id) do update set pattern = excluded.pattern, category_id = excluded.category_id, kind = excluded.kind, active = true`,
+         select $1, $2, $3, $4, true
+         where exists (select 1 from categories where id = $3 and valid_to is null)
+         on conflict (id) do nothing`,
         [rule.id, rule.pattern, rule.categoryId, rule.kind],
       );
     }

@@ -15,7 +15,7 @@ const restoreTables = {
   forecast_event_skips: ["id", "event_key", "label", "occurrence_date", "created_at"],
   report_signal_statuses: ["period_type", "period", "signal_id", "status", "updated_by", "updated_at"],
   ignored_suggestions: ["id", "suggestion_type", "suggestion_key", "label", "reason", "created_at"],
-  categorization_rules: ["id", "pattern", "match_scope", "category_id", "kind", "created_from_transaction_id", "active", "created_at"],
+  categorization_rules: ["id", "pattern", "match_scope", "category_id", "kind", "created_from_transaction_id", "active", "created_at", "min_amount", "max_amount"],
   audit_log: ["id", "actor_user_id", "event_type", "entity_type", "entity_id", "details", "created_at"],
 } as const;
 

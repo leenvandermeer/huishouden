@@ -1,6 +1,6 @@
 import type { Account, Category, FixedExpense, SavingsPot, Transaction, TransactionKind } from "./types";
 import { formatMonthLabel } from "@/lib/format";
-import { isInvestmentCategory, isSavingsTransferCategory, isStructuralIncomeCategory } from "./financial-contract";
+import { isInvestmentCategory, isSavingsDepositCategory, isSavingsTransferCategory, isStructuralIncomeCategory } from "./financial-contract";
 
 export type ReportPeriodType = "month" | "quarter" | "year";
 export const REPORT_REFERENCE_WINDOWS = [3, 6, 12] as const;
@@ -390,7 +390,7 @@ export function getPrivateExpenseReport(transactions: Transaction[], categories:
       selectedPeriod,
       referencePeriods,
       periodType,
-      include: (transaction) => transaction.amount < 0 && transaction.categoryId === "sparen",
+      include: (transaction) => transaction.amount < 0 && isSavingsDepositCategory(transaction.categoryId),
       amount: (transaction) => Math.abs(transaction.amount),
       group: getSavingsTransferLabel,
     }),

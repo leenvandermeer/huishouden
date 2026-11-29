@@ -188,7 +188,7 @@ for (let cursor = new Date(start); cursor <= today; cursor.setUTCMonth(cursor.ge
   if (month === 3 || month === 9) add(ymd(year, month, 16), "Autobedrijf Jansen", month === 3 ? "APK en onderhoudsbeurt" : "Winterbanden en controle", -between(340, 620), "auto-onderhoud");
   if (month === 7) add(ymd(year, month, 30), "Bruna", "Schoolspullen", -between(60, 95), "kinderen-opleiding");
   if (month === 11) {
-    add(ymd(year, month, 4), "Intertoys", "Sinterklaascadeaus", -between(110, 160), "gezin");
+    add(ymd(year, month, 4), "Intertoys", "Sinterklaascadeaus", -between(110, 160), "kinderen-overig");
     add(ymd(year, month, 20), "Albert Heijn", "Kerstboodschappen", -between(150, 210), "boodschappen");
     add(ymd(year, month, 18), "bol.com", "Kerstcadeaus", -between(120, 180), "webwinkels");
   }
@@ -254,10 +254,12 @@ async function main() {
   }
 
   // Cascade also empties tables that reference transactions (such as rules), so the regular seed runs afterwards.
+  // Categories are emptied too: the seed only adds missing categories, so an older demo structure would otherwise stay.
   await pool.query(`truncate table
     transactions, imports, pending_imports, account_aliases, account_balance_observations, pots,
     fixed_expenses, recurring_incomes, planned_cash_events, forecast_event_skips, month_closures,
-    ignored_suggestions, report_signal_statuses, product_events, audit_log, accounts cascade`);
+    ignored_suggestions, report_signal_statuses, product_events, audit_log, accounts,
+    categorization_rules, categories cascade`);
   run("scripts/seed.ts", { SEED_ADMIN_EMAIL: DEMO_EMAIL, SEED_ADMIN_PASSWORD: DEMO_PASSWORD, SEED_ADMIN_NAME: DEMO_NAME, SEED_ADMIN_PASSWORD_FORCE: "true" });
 
   const client = await pool.connect();
@@ -277,6 +279,11 @@ async function main() {
         `insert into accounts (id, name, iban, bank, type, balance, own_account, last_import_at, opening_balance, opening_balance_date, balance_date, balance_source, balance_checked_at)
          values ($1, $2, $3, $4, $5, $6, true, now(), $7, $8, $9, 'import', now())`,
         [account.id, account.name, account.iban, account.bank, account.type, balance, account.opening, iso(start), iso(today)],
+      );
+      // Like an account created in the app: the IBAN is an alias, so a CSV import of this IBAN lands on this account.
+      await client.query(
+        `insert into account_aliases (id, account_id, alias, label) values ($1, $2, $3, 'IBAN') on conflict (alias) do nothing`,
+        [`alias_${account.id}`, account.id, account.iban.replace(/\s/g, "").toUpperCase()],
       );
 
       // Month-end balance observations, so the balance history looks like real imports.

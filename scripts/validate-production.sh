@@ -154,12 +154,12 @@ if [[ "${CAN_EXPORT}" == "true" ]]; then
       echo "nok ${export_path} mist CSV-productcontract 1.1"
       exit 1
     fi
-    if [[ "${export_path}" == "/api/export/today" ]] && ! grep -q '"# calculation_contract";"3.0.0"' "${CSV_BODY}"; then
-      echo "nok ${export_path} mist rekencontract 3.0.0"
+    if [[ "${export_path}" == "/api/export/today" ]] && ! grep -q '"# calculation_contract";"3.1.0"' "${CSV_BODY}"; then
+      echo "nok ${export_path} mist rekencontract 3.1.0"
       exit 1
     fi
   done
-  echo "ok  contextuele CSV-exports: productcontract 1.1, rekencontract 3.0.0"
+  echo "ok  contextuele CSV-exports: productcontract 1.1, rekencontract 3.1.0"
 else
   for export_path in \
     '/api/export/report?periodType=month' \

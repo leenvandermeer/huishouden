@@ -31,9 +31,13 @@ export function getDailyMoneyInsight(input: {
   }
 
   if (input.forecast.shortfall || input.forecast.availableToSpend < 0) {
+    const shortfall = formatWholeEuros(Math.abs(input.forecast.availableToSpend));
+    const lowPointFirst = input.forecast.limitedBy === "low_point";
     return {
-      title: `Je komt ${formatWholeEuros(Math.abs(input.forecast.availableToSpend))} tekort vóór ${formatLongDate(input.forecast.lowPoint.date)}.`,
-      detail: "Ook je volgende inkomen is dan al nodig voor de lasten daarna. Bekijk welke betalingen de ruimte kleiner maken.",
+      title: lowPointFirst
+        ? `Je saldo zakt op ${formatLongDate(input.forecast.lowPoint.date)} onder nul.`
+        : "Je inkomen dekt deze maand je uitgaven niet.",
+      detail: `Je komt ${shortfall} tekort t/m ${formatLongDate(input.forecast.horizon.date)}; dat komt uit je buffer of spaargeld. Bekijk welke betalingen de ruimte kleiner maken.`,
       actionLabel: "Bekijk planning",
       href: "/planning",
       tone: "attention",

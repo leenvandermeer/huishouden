@@ -11,22 +11,34 @@ import {
   resolveForecastHorizon,
 } from "../src/modules/finance/financial-contract";
 
-test("veilig te besteden reconcileert tot op de cent", () => {
+test("veilig te besteden reconcileert tot op de cent; het saldo telt niet mee", () => {
   const result = calculateSafeToSpend({
     paymentBalance: 684.74,
-    expectedIncome: 0,
-    scheduledExpenses: 110.09,
+    expectedIncome: 1000,
+    scheduledExpenses: 410.09,
     expectedVariableExpenses: 178,
+    uncertaintyMargin: 5,
+    lowPointBalance: 900,
     lowPointDate: "2026-09-24",
   });
 
   assert.equal(result.contractVersion, FINANCIAL_CONTRACT_VERSION);
-  assert.equal(FINANCIAL_CONTRACT_VERSION, "3.0.0");
-  assert.equal(result.safeToSpend, 396.65);
-  assert.deepEqual(result.lowPoint, { date: "2026-09-24", balance: 396.65 });
+  assert.equal(FINANCIAL_CONTRACT_VERSION, "3.1.0");
+  assert.equal(result.bridge.cycleSurplus, 411.91);
+  assert.equal(result.safeToSpend, 406.91);
+  assert.equal(result.limitedBy, "income");
+  assert.deepEqual(result.lowPoint, { date: "2026-09-24", balance: 900 });
   const bridge = result.bridge;
-  assert.equal(Math.round((bridge.paymentBalance + bridge.expectedIncome - bridge.scheduledExpenses - bridge.explicitReservations - bridge.expectedVariableExpenses - bridge.uncertaintyMargin) * 100) / 100, result.safeToSpend);
+  assert.equal(Math.round((bridge.expectedIncome - bridge.scheduledExpenses - bridge.explicitReservations - bridge.expectedVariableExpenses - bridge.liquidityLimit - bridge.uncertaintyMargin) * 100) / 100, result.safeToSpend);
   assert.equal(result.shortfall, false);
+});
+
+test("het laagste saldo begrenst: min(overschot, laagste punt) − buffer", () => {
+  const result = calculateSafeToSpend({ paymentBalance: 100, expectedIncome: 1000, scheduledExpenses: 500, expectedVariableExpenses: 0, uncertaintyMargin: 20, lowPointBalance: 300 });
+  assert.equal(result.bridge.cycleSurplus, 500);
+  assert.equal(result.bridge.liquidityLimit, 200);
+  assert.equal(result.limitedBy, "low_point");
+  assert.equal(result.safeToSpend, 280);
 });
 
 test("onzekerheidsbuffer dekt onzekere vaste lasten en een mogelijke latere inkomensdag", () => {
@@ -50,7 +62,8 @@ test("betalingen gaan op dezelfde dag vóór inkomen", () => {
 test("aftrekposten kunnen de veilige ruimte negatief maken maar nooit zelf negatief zijn; negatief is een tekort", () => {
   const result = calculateSafeToSpend({ paymentBalance: 50, scheduledExpenses: 80, expectedVariableExpenses: -10, explicitReservations: 5 });
   assert.equal(result.bridge.expectedVariableExpenses, 0);
-  assert.equal(result.safeToSpend, -35);
+  // Without income the €50 balance is buffer: −80 − 5 = −85.
+  assert.equal(result.safeToSpend, -85);
   assert.equal(result.shortfall, true);
 });
 

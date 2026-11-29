@@ -1,8 +1,62 @@
-# Financieel rekencontract 3.0.0
+# Financieel rekencontract 3.1.0
 
 Status: normatief voor Vandaag, rapportages en nieuwe resultaat-exports. Tijdzone: `Europe/Amsterdam`.
 
 Dit document beschrijft wat de financiële begrippen betekenen en hoe bedragen reproduceerbaar worden berekend. De uitvoerbare constanten en formule staan in `src/modules/finance/financial-contract.ts`; de gedeelde dagprojectie staat in `src/modules/finance/cashflow-projection.ts` (`projectCashflow`). Vandaag, Planning, Scenario, Vier antwoorden en de exports gebruiken die ene motor met dezelfde bronnen (`collectForecastSources` in de repository).
+
+## Wijzigingen in 3.1.0
+
+Aanleiding: op 29-11-2026 toonde Vandaag "Veilig te besteden € 1.623,40" terwijl het inkomen van die maand de uitgaven niet dekte. Het bedrag kwam uit het huidige saldo (buffer), niet uit wat er van het inkomen overbleef. Twee wijzigingen:
+
+### 1. Uitgaventempo: mediaan van de maandtotalen
+
+```text
+r = mediaan( totale variabele uitgaven per maand, laatste 6 volledige maanden ) / (365,25 / 12)
+```
+
+- Uitgesloten: sparen, banksparen, beleggen, potje-opname, ontsparen (`NON_SPENDING_CATEGORY_IDS`), interne overboekingen, `internal_transfer_group` en eenmalige posten.
+- De som van de medianen per categorie (3.0.0) onderschat stelselmatig bij categorieën die niet elke maand voorkomen: drie categorieën die elk in twee van de zes maanden € 600 kosten, geven per categorie een mediaan van € 0, terwijl je elke maand € 600 uitgeeft.
+- Met 1–2 maanden historie tellen die maanden en komt er 10% extra buffer bij (ongewijzigd).
+- De dagtempo's per categorie blijven bestaan voor de temposignalen op Vandaag ("Webwinkels gaat sneller dan normaal"); de projectie gebruikt het totaal.
+- Voorbeeld (productiedata mei–okt 2026): 5.146, 4.649, 7.002, 4.037, 3.688, 5.763 → mediaan **€ 4.897,50** per maand (3.0.0 gaf € 4.156).
+
+### 2. Het huidige saldo is buffer, geen bestedingsruimte
+
+```text
+veilig   = min( Bpre(H) − S₀ , laagste punt ) − onzekerheidsbuffer
+per dag  = max(veilig, 0) / dagen(asOf, H)   — bij een tekort: geen bedrag
+```
+
+- De cyclus is **[asOf, H)**: posten op de horizondatum zelf (uitgaven én inkomsten, waaronder het tweede ankerinkomen) horen bij de volgende cyclus. `Bpre(H)` = het geprojecteerde saldo aan het eind van dag H − 1. Bij `no_income` en `minimum_days` geldt hetzelfde met H = asOf + 31.
+- Het laagste punt wordt bepaald over [asOf, H − 1]. De Geldroute loopt voor de weergave door tot en met H.
+- Zo telt een maandelijkse last op de 30e bij peildatum 29-11 en H = 30-12 precies één keer (op 30-11).
+- `Bpre(H) − S₀` = **over van je inkomen**: wat je deze cyclus overhoudt na vaste lasten, reserveringen en je gewone tempo.
+- Het **laagste punt** bewaakt de liquiditeit: je mag nooit onder nul. Is dat de beperkende factor, dan staat in de brug "Beperkt door laagste saldo op [datum]".
+- De uitkomst mag negatief zijn: "Tekort € X t/m [H]" met de uitleg "Je inkomen dekt deze maand je uitgaven niet; je komt € X tekort, dat uit je buffer of spaargeld komt". Wordt het tekort veroorzaakt door het laagste saldo, dan: "Je saldo zakt op [datum] onder nul".
+- De onzekerheidsbuffer wordt berekend over dezelfde cyclus.
+
+Optelbrug (exact op de cent, ook in de Vandaag-CSV):
+
+```text
+  inkomsten deze cyclus (datum < H)
+− vaste lasten en geplande uitgaven (datum < H)
+− reserveringen (datum < H)
+− dagelijkse uitgaven = r × dagen(asOf, H − 1)
+= over van je inkomen                     (= Bpre(H) − S₀)
+− beperkt door laagste saldo op L         (= max(over − laagste punt, 0))
+− onzekerheidsbuffer
+= veilig te besteden
+
+Op je betaalrekeningen (buffer, telt niet mee): S₀   — alleen informatie
+```
+
+### Rekenvoorbeeld 3.1 (meldingscasus, testgeval)
+
+Peildatum 29-11-2026, S₀ € 2.378,78; Vdmeer € 5.000 op 30-11 en 30-12 (anker, H = 30-12), € 2.900 op 24-12; vaste lasten € 3.390 verspreid over december; reservering € 400 op 30-11; tempo € 4.898 per maand → r = € 160,92. Cyclus [29-11, 30-12): 30 tempodagen.
+
+- Over van je inkomen: 7.900 − 3.390 − 400 − 30 × 160,92 = **−717,60**. Laagste punt −134,22 op 24-12 (vóór de € 2.900).
+- Veilig = min(−717,60; −134,22) − 0 = **tekort € 717,60**, geen bedrag per dag. De € 2.378,78 telt niet mee.
+- Variant: r € 120,33 en S₀ € 1.798,25 → over € 500,10, laagste punt € 300 op 24-12 → veilig € 300 (beperkt door laagste saldo).
 
 ## Peildatum en horizon (3.0.0)
 
@@ -23,12 +77,14 @@ dag d ∈ (asOf, H]:    B(d) = B(d−1) − r − Σuitgaven(d) − Σreserverin
                       B(d) += Σinkomsten(d)
 ```
 
-- `r` = de som van de mediane dagtempo's per variabele categorie over de laatste zes volledige maanden (zie Uitgaventempo).
+- `r` = sinds 3.1.0 de mediaan van de totale variabele maanduitgaven over de laatste zes volledige maanden gedeeld door 365,25 / 12 (in 3.0.0: de som van de mediane dagtempo's per categorie; zie Uitgaventempo).
 - **Uitgaven**: alle herhalingen van vaste lasten binnen H, eenmalig geplande posten (`planned_cash_events`) op hun datum. **Reserveringen**: maandreserveringen van potjes op de laatste dag van iedere maand.
 - **Inkomsten**: alle structurele inkomens binnen H plus geplande bijschrijvingen. Bedrag naar zekerheid: handmatig of hoge zekerheid → mediaanbedrag; gemiddelde zekerheid → laagste waargenomen bedrag; lage zekerheid of afwijking → laagste bedrag én twee dagen later.
 - Overgeslagen voorkomens (`forecast_event_skips`), genegeerde inkomenskandidaten en herkende bronnen die al handmatig beheerd worden, tellen niet mee (geen dubbeltelling).
 
-## Hoofdformule (3.0.0)
+## Hoofdformule (3.0.0, vervangen door 3.1.0)
+
+Deze formule gold tot 3.1.0 en staat hier voor de herleidbaarheid van oudere exports.
 
 ```text
 laagste punt  = min Bpre(d) over d ∈ [asOf, H]   (bij gelijke stand: de vroegste dag)
@@ -65,7 +121,7 @@ Versie 2.0.0 toonde hier "€ 1.483,74 tot inkomen op 30-11": alleen de lasten t
 
 | Begrip | Definitie |
 | --- | --- |
-| Saldo nu | Actuele bankstand van alle actieve betaalrekeningen op de peildatum. |
+| Op je betaalrekeningen (saldo nu) | Actuele bankstand van alle actieve betaalrekeningen op de peildatum. Sinds 3.1.0 buffer: telt niet mee in Veilig te besteden. |
 | Verwachte inkomsten | Structurele en geplande inkomsten vóór het laagste punt, naar zekerheid gewogen. |
 | Vaste lasten | Alle herhalingen van vaste lasten en geplande uitgaven tot en met het laagste punt. |
 | Reserveringen | Maandreserveringen voor potjes tot en met het laagste punt. |
@@ -134,7 +190,7 @@ De buffer is een aftrekpost in de berekening en wordt apart getoond. Zij wordt d
 
 ## Verwachte uitgaven uit het uitgaventempo
 
-Sinds 3.0.0 sluit het tempo naast interne overboekingen ook sparen, beleggen, potje-opname, ontsparen en eenmalige posten uit; ook `reservering`-categorieën als sparen en beleggen tellen niet meer mee.
+Sinds 3.0.0 sluit het tempo naast interne overboekingen ook sparen, beleggen, potje-opname, ontsparen en eenmalige posten uit; ook `reservering`-categorieën als sparen en beleggen tellen niet meer mee. Sinds 3.1.0 geldt dat ook voor `banksparen`, en is het tempo de mediaan van de maandtotalen (zie Wijzigingen in 3.1.0); de per-categoriebeschrijving hieronder geldt voor de temposignalen.
 
 Per actieve categorie van type `variabele_uitgave` of `reservering`:
 

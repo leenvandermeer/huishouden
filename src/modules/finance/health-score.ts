@@ -1,4 +1,5 @@
 import { query } from "@/server/db/pool";
+import { notNonSpendingCategorySql, savingsDepositCategorySql } from "./financial-contract";
 
 export interface FinancialHealthData {
   score: number;
@@ -43,13 +44,10 @@ export async function getFinancialHealthData(userId: string): Promise<FinancialH
          coalesce(sum(amount) filter (
            where amount > 0
              and kind <> 'interne_overboeking'
-             and category_id is distinct from 'sparen'
-             and category_id is distinct from 'potje-opname'
-             and category_id is distinct from 'ontsparen'
-             and category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("category_id")}
          ), 0)::text as income,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and kind <> 'interne_overboeking' and category_id is distinct from 'sparen' and category_id is distinct from 'potje-opname' and category_id is distinct from 'ontsparen' and category_id is distinct from 'beleggen'), 0)::text as expenses,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and category_id = 'sparen'), 0)::text as savings,
+         coalesce(sum(abs(amount)) filter (where amount < 0 and kind <> 'interne_overboeking' and ${notNonSpendingCategorySql("category_id")}), 0)::text as expenses,
+         coalesce(sum(abs(amount)) filter (where amount < 0 and ${savingsDepositCategorySql("category_id")}), 0)::text as savings,
          coalesce(sum(abs(amount)) filter (where amount < 0 and category_id = 'beleggen'), 0)::text as investments
        from transactions
        where to_char(booked_at, 'YYYY-MM') = $1`,
@@ -60,12 +58,9 @@ export async function getFinancialHealthData(userId: string): Promise<FinancialH
          coalesce(sum(amount) filter (
            where amount > 0
              and kind <> 'interne_overboeking'
-             and category_id is distinct from 'sparen'
-             and category_id is distinct from 'potje-opname'
-             and category_id is distinct from 'ontsparen'
-             and category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("category_id")}
          ), 0)::text as income,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and kind <> 'interne_overboeking' and category_id is distinct from 'sparen' and category_id is distinct from 'potje-opname' and category_id is distinct from 'ontsparen' and category_id is distinct from 'beleggen'), 0)::text as expenses
+         coalesce(sum(abs(amount)) filter (where amount < 0 and kind <> 'interne_overboeking' and ${notNonSpendingCategorySql("category_id")}), 0)::text as expenses
        from transactions
        where to_char(booked_at, 'YYYY-MM') = $1`,
       [prevMonth],
@@ -75,10 +70,7 @@ export async function getFinancialHealthData(userId: string): Promise<FinancialH
        from transactions
        where to_char(booked_at, 'YYYY-MM') = $1
          and amount < 0 and kind <> 'interne_overboeking'
-         and category_id is distinct from 'sparen'
-         and category_id is distinct from 'potje-opname'
-         and category_id is distinct from 'ontsparen'
-         and category_id is distinct from 'beleggen'`,
+         and ${notNonSpendingCategorySql("category_id")}`,
       [currentMonth],
     ),
   ]);

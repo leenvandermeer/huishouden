@@ -3,6 +3,7 @@ import { ReadonlyNotice } from "@/components/finance/readonly-notice";
 import { requireUser } from "@/modules/auth/service";
 import { deleteCategory, saveCategory } from "@/modules/finance/actions";
 import { getFinanceMetadata } from "@/modules/finance/data-source";
+import { PROTECTED_CATEGORY_IDS } from "@/modules/finance/default-categories";
 
 export default async function CategoriesPage() {
   const [user, { categories }] = await Promise.all([requireUser(), getFinanceMetadata()]);
@@ -61,7 +62,7 @@ export default async function CategoriesPage() {
 
         <section className="border border-border bg-[var(--color-surface)] p-5 md:p-6">
           <h2 className={CARD_LABEL}>Handige indeling</h2>
-          <p className="mt-4 font-[family-name:var(--font-serif-house)] text-[0.95rem] leading-7 text-[var(--color-text-muted)]">Gebruik herkenbare groepen, zoals Wonen, Boodschappen, Vervoer en Inkomsten.</p>
+          <p className="mt-4 font-[family-name:var(--font-serif-house)] text-[0.95rem] leading-7 text-[var(--color-text-muted)]">Kies bij een nieuwe categorie een van de hoofdgroepen, zoals Wonen, Boodschappen &amp; huishouden, Vervoer of Financiën. Zo blijven rapportages overzichtelijk.</p>
         </section>
       </section>
 
@@ -140,7 +141,7 @@ function KindSelect({ id, name, defaultValue = "variabele_uitgave", disabled = f
 
 function CategoryDeleteButton({ category }: { category: { id: string; validTo?: string } }) {
   if (category.validTo) return <StatusBadge tone="neutral">Niet actief</StatusBadge>;
-  if (["intern", "overig", "overig-inkomen"].includes(category.id)) return <StatusBadge tone="neutral">Systeem</StatusBadge>;
+  if ((PROTECTED_CATEGORY_IDS as readonly string[]).includes(category.id)) return <StatusBadge tone="neutral">Systeem</StatusBadge>;
 
   return (
     <form action={deleteCategory}>

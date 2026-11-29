@@ -1,3 +1,4 @@
+import { isNonSpendingCategory } from "./financial-contract";
 import type { DashboardInsight } from "./repository";
 
 type CategorySeriesRow = DashboardInsight["categorySeries"][number];
@@ -6,9 +7,8 @@ const expenseKinds = new Set<CategorySeriesRow["kind"]>(["vaste_last", "reserver
 
 export function isExpenseCategoryRow(row: CategorySeriesRow) {
   const label = row.label.toLocaleLowerCase("nl-NL").replace(/[^a-z0-9]+/g, " ").trim();
-  const isAssetMovement = row.categoryId === "sparen"
-    || row.categoryId === "beleggen"
-    || /(^| )(sparen|spaarrekening|beleggen|beleggingen)( |$)/.test(label);
+  const isAssetMovement = isNonSpendingCategory(row.categoryId)
+    || /(^| )(sparen|banksparen|spaarrekening|beleggen|beleggingen)( |$)/.test(label);
   return expenseKinds.has(row.kind) && !isAssetMovement;
 }
 

@@ -32,7 +32,7 @@ const tableQueries = {
   forecast_event_skips: "select id, event_key, label, occurrence_date, created_at from forecast_event_skips order by occurrence_date, label",
   report_signal_statuses: "select period_type, period, signal_id, status, updated_by, updated_at from report_signal_statuses order by period_type, period desc, signal_id",
   ignored_suggestions: "select id, suggestion_type, suggestion_key, label, reason, created_at from ignored_suggestions order by created_at desc",
-  categorization_rules: "select id, pattern, match_scope, category_id, kind, created_from_transaction_id, active, created_at from categorization_rules order by active desc, created_at desc",
+  categorization_rules: "select id, pattern, match_scope, category_id, kind, created_from_transaction_id, active, created_at, min_amount, max_amount from categorization_rules order by active desc, created_at desc",
   imports: "select id, source_bank, filename, file_hash, transaction_count, account_count, imported_at from imports order by imported_at desc",
   audit_log: "select id, actor_user_id, event_type, entity_type, entity_id, details, created_at from audit_log order by created_at desc",
 } as const;

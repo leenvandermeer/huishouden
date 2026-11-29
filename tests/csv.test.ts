@@ -59,23 +59,26 @@ test("gefilterde transactie-export bewaart filters, sortering en bronvelden", ()
   assert.equal(transactionFiltersToParams(filters).get("sortBy"), "amount");
 });
 
-test("Vandaag-CSV reconcileert exact met veilig te besteden", () => {
+test("Vandaag-CSV reconcileert exact met veilig te besteden; het saldo is alleen informatie", () => {
   const forecast: DashboardCashflowForecast = {
-    calculationVersion: "3.0.0",
+    calculationVersion: "3.1.0",
     asOf: "2026-09-21",
     horizon: { date: "2026-10-24", reason: "income_cycle" },
     horizonDays: 33,
     state: "estimated",
     paymentBalance: 684.74,
-    expectedIncome: 1000,
+    expectedIncome: 2000,
     scheduledExpenses: 1110.09,
     expectedVariableExpenses: 178,
-    explicitReservations: 0,
+    explicitReservations: 100,
+    cycleSurplus: 611.91,
+    liquidityLimit: 215.26,
     uncertaintyMargin: 5,
     availableToSpend: 391.65,
     shortfall: false,
+    limitedBy: "low_point",
     lowPoint: { date: "2026-09-27", balance: 396.65 },
-    dailyVariableRate: 29.67,
+    dailyVariableRate: 5.39,
     dailyAmount: 11.87,
     incomeSources: [],
     timeline: [],
@@ -86,10 +89,17 @@ test("Vandaag-CSV reconcileert exact met veilig te besteden", () => {
   assert.match(csv, /"Veilig te besteden";391,65/);
   assert.match(csv, /"spending_history"/);
   assert.doesNotMatch(csv, /budget/);
-  assert.match(csv, /"Laagste punt";396,65/);
-  assert.match(csv, /"# calculation_contract";"3\.0\.0"/);
-  assert.equal(Math.round((forecast.paymentBalance + forecast.expectedIncome - forecast.scheduledExpenses - forecast.explicitReservations - forecast.expectedVariableExpenses) * 100) / 100, forecast.lowPoint.balance);
-  assert.equal(Math.round((forecast.lowPoint.balance - forecast.uncertaintyMargin) * 100) / 100, forecast.availableToSpend);
+  assert.match(csv, /"Over van je inkomen";611,91/);
+  assert.match(csv, /"Beperkt door laagste saldo op 2026-09-27";-215,26/);
+  assert.match(csv, /"info";"2026-09-21";"Op je betaalrekeningen \(buffer, telt niet mee\)";684,74/);
+  assert.match(csv, /"# calculation_contract";"3\.1\.0"/);
+  // Only addition and deduction rows add up to the result; the balance is not one of them.
+  const amount = (line: string) => Number(line.split(";")[3].replaceAll('"', "").replace(",", "."));
+  const lines = csv.split(/\r?\n/);
+  const bridge = lines.filter((line) => line.startsWith('"addition";') || line.startsWith('"deduction";'));
+  const result = lines.find((line) => line.startsWith('"result";'))!;
+  assert.equal(Math.round(bridge.reduce((sum, line) => sum + amount(line), 0) * 100) / 100, amount(result));
+  assert.equal(amount(result), forecast.availableToSpend);
 });
 
 test("Vooruit-CSV sorteert uitgaven vóór inkomen op dezelfde dag", () => {

@@ -5,6 +5,7 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { requireUser } from "@/modules/auth/service";
 import { makeForecastEventOneOff, removeOneOffCashEvent, saveOneOffCashEvent, skipOneForecastOccurrence, undoSkippedForecastOccurrence } from "@/modules/finance/actions";
 import { FORECAST_STATUS_LABELS, forecastStatusTone } from "@/modules/finance/forecast-evidence";
+import { FINANCIAL_TERMS } from "@/modules/finance/financial-contract";
 import { getForwardPlanningFromDatabase } from "@/modules/finance/forward-planning-service";
 
 export default async function PlanningPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
@@ -25,10 +26,10 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
         description="Alle verwachte geldmomenten, gegroepeerd per week."
         stats={[
           model.shortfall
-            ? { label: "Tekort", value: formatCurrency(Math.abs(model.safeToSpend)), detail: `vóór ${formatDate(model.lowPoint.date)}`, lead: true, tone: "risk" as const }
-            : { label: "Veilig te besteden", value: formatCurrency(model.safeToSpend), detail: `laagste punt ${formatDate(model.lowPoint.date)}`, lead: true },
+            ? { label: FINANCIAL_TERMS.shortfall.label, value: formatCurrency(Math.abs(model.safeToSpend)), detail: `t/m ${formatDate(model.horizon.date)}`, lead: true, tone: "risk" as const }
+            : { label: FINANCIAL_TERMS.safeToSpend.label, value: formatCurrency(model.safeToSpend), detail: model.limitedBy === "low_point" ? `beperkt door laagste saldo op ${formatDate(model.lowPoint.date)}` : `over van je inkomen t/m ${formatDate(model.horizon.date)}`, lead: true },
           { label: `Laagste saldo binnen ${horizonDays} dagen`, value: formatCurrency(model.lowestBalance), detail: formatDate(model.lowestBalanceDate), tone: model.lowestBalance < 0 ? "risk" as const : undefined },
-          { label: "Nu op betaalrekeningen", value: formatCurrency(model.openingBalance), detail: `Peildatum ${formatDate(model.asOf)}` },
+          { label: "Nu op betaalrekeningen", value: formatCurrency(model.openingBalance), detail: "buffer, telt niet mee" },
           { label: `Stand na ${horizonDays} dagen`, value: formatCurrency(model.closingBalance), detail: formatDate(model.endDate) },
         ]}
         actions={
@@ -43,7 +44,7 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
       />
 
       <p className="mb-6 max-w-3xl text-xs leading-5 text-[var(--color-text-muted)]">
-        Vaste lasten, inkomsten, reserveringen, geplande posten en je gewone uitgaventempo van {formatCurrency(model.dailyVariableRate)} per dag (als wekelijkse regel) tellen mee. Veilig te besteden is hetzelfde bedrag als op Vandaag: het laagste saldo t/m {formatDate(model.horizon.date)} min de onzekerheidsbuffer.
+        Vaste lasten, inkomsten, reserveringen, geplande posten en je gewone uitgaventempo van {formatCurrency(model.dailyVariableRate)} per dag (als wekelijkse regel) tellen mee. Veilig te besteden is hetzelfde bedrag als op Vandaag: wat er t/m {formatDate(model.horizon.date)} over is van je inkomen na vaste lasten, reserveringen en je gewone tempo, nooit meer dan het laagste saldo, min de onzekerheidsbuffer. Je huidige saldo is buffer en telt niet mee.
       </p>
 
       {canMutate ? (

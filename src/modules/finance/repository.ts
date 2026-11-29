@@ -1,13 +1,15 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getDatabaseUrl, getPool, query } from "../../server/db/pool";
-import { defaultCategories } from "./default-categories";
+import { defaultCategories, INSERT_MISSING_CATEGORY_SQL, isNonStructuralIncomeCategory, PROTECTED_CATEGORY_IDS } from "./default-categories";
 import { estimateFixedExpenseDate } from "./fixed-expense-date";
 import { detectRecurringFrequency, nextPlannedIncomeDate, normalizedSupplierKey, rollDateForward } from "./recurrence";
 import { marketCategories, marketMappingRules } from "./market-mapping";
+import { ownCounterAccountSql } from "./historical-match";
+import { RULE_APPLICATION_ORDER_SQL, ruleAmountRangeIdSuffix, ruleAmountRangeSql, validateRuleAmountRange } from "./rule-amount-range";
 import type { Account, CategorizationRule, CategorizationRuleScope, Category, FixedExpense, FixedExpenseCandidate, RecurringIncome, SavingsPot, Transaction } from "./types";
 import { buildHistoricalDailyRates, estimateDailyVariableRate, hasLimitedSpendingHistory } from "./forecast-variable-expenses";
-import { FINANCIAL_CONTRACT_VERSION, NON_SPENDING_CATEGORY_IDS, STRUCTURAL_INCOME_CATEGORY_IDS, type ForecastHorizonReason } from "./financial-contract";
+import { FINANCIAL_CONTRACT_VERSION, NON_SPENDING_CATEGORY_IDS, STRUCTURAL_INCOME_CATEGORY_IDS, notNonSpendingCategorySql, savingsDepositCategorySql, savingsTransferCategorySql, type ForecastHorizonReason } from "./financial-contract";
 import { paymentAccountsBalance, projectCashflow, type CashflowProjection, type ProjectionSource } from "./cashflow-projection";
 import { notManuallyCategorizedSql } from "./category-protection";
 import { installmentLabel, limitByInstallments, parseInstallment } from "./installments";
@@ -141,16 +143,24 @@ export interface DashboardCashflowForecast {
   /** Days from the peildatum to the horizon. */
   horizonDays: number;
   state: "planned" | "mixed" | "estimated" | "setup";
+  /** S₀: buffer on the payment accounts; information only, not part of the result. */
   paymentBalance: number;
-  /** Veilig te besteden: lowest point − uncertainty margin. Negative means shortfall. */
+  /** Veilig te besteden (3.1): min(Bpre(H) − S₀, lowest point) − uncertainty margin. Negative means shortfall. */
   availableToSpend: number;
   shortfall: boolean;
+  /** "income" when the cycle surplus decides, "low_point" when the lowest balance does. */
+  limitedBy: "income" | "low_point";
   lowPoint: { date: string; balance: number };
-  /** Bridge to the low point: paymentBalance + expectedIncome − scheduledExpenses − explicitReservations − expectedVariableExpenses − uncertaintyMargin = availableToSpend. */
+  /**
+   * Bridge to the horizon: expectedIncome − scheduledExpenses − explicitReservations − expectedVariableExpenses
+   * = cycleSurplus; cycleSurplus − liquidityLimit − uncertaintyMargin = availableToSpend.
+   */
   expectedIncome: number;
   scheduledExpenses: number;
   expectedVariableExpenses: number;
   explicitReservations: number;
+  cycleSurplus: number;
+  liquidityLimit: number;
   uncertaintyMargin: number;
   /** Ordinary daily spending tempo r. */
   dailyVariableRate: number;
@@ -565,7 +575,7 @@ export async function getFinanceDatasetFromDatabase(): Promise<FinanceDataset> {
        where archived_at is null
        order by name`,
     ),
-    query<CategoryRow>("select id, name, parent, kind, valid_to from categories order by valid_to nulls first, parent nulls first, name"),
+    query<CategoryRow>("select id, name, parent, kind, valid_to from categories order by valid_to nulls first, coalesce(parent, name), parent nulls first, name"),
     query<TransactionRow>(
       `select id, account_id, to_char(booked_at, 'YYYY-MM-DD') as booked_at, counterparty, counter_account, description, amount, category_id, kind, internal_transfer_group, rule_applied, one_off_auto, one_off_override
        from transactions
@@ -601,7 +611,7 @@ export async function getFinanceMetadataFromDatabase(): Promise<Omit<FinanceData
        where archived_at is null
        order by name`,
     ),
-    query<CategoryRow>("select id, name, parent, kind, valid_to from categories order by valid_to nulls first, parent nulls first, name"),
+    query<CategoryRow>("select id, name, parent, kind, valid_to from categories order by valid_to nulls first, coalesce(parent, name), parent nulls first, name"),
     query<ImportRow>("select filename, file_hash, transaction_count, account_count from imports order by imported_at desc limit 1"),
   ]);
 
@@ -633,18 +643,12 @@ export async function getAccountSummariesFromDatabase() {
        coalesce(sum(t.amount) filter (
          where t.amount > 0
            and t.kind <> 'interne_overboeking'
-           and t.category_id is distinct from 'sparen'
-           and t.category_id is distinct from 'potje-opname'
-           and t.category_id is distinct from 'ontsparen'
-           and t.category_id is distinct from 'beleggen'
+           and ${notNonSpendingCategorySql("t.category_id")}
        ), 0)::text as income,
        coalesce(sum(abs(t.amount)) filter (
          where t.amount < 0
            and t.kind <> 'interne_overboeking'
-           and t.category_id is distinct from 'sparen'
-           and t.category_id is distinct from 'potje-opname'
-           and t.category_id is distinct from 'ontsparen'
-           and t.category_id is distinct from 'beleggen'
+           and ${notNonSpendingCategorySql("t.category_id")}
        ), 0)::text as expenses,
        coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
        case
@@ -709,39 +713,27 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
          coalesce(sum(t.amount) filter (
            where t.amount > 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
          ), 0)::text as income,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.kind <> 'interne_overboeking'), 0)::text as expenses,
          coalesce(sum(abs(t.amount)) filter (
            where t.amount < 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
          ), 0)::text as spendable_expenses,
-         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'sparen'), 0)::text as savings,
+         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and ${savingsDepositCategorySql("t.category_id")}), 0)::text as savings,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
-         coalesce(sum(t.amount) filter (where t.amount > 0 and t.category_id in ('sparen', 'potje-opname', 'ontsparen')), 0)::text as withdrawals,
+         coalesce(sum(t.amount) filter (where t.amount > 0 and ${savingsTransferCategorySql("t.category_id")}), 0)::text as withdrawals,
          coalesce(sum(abs(t.amount)) filter (
            where t.amount < 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
              and coalesce(t.one_off_override, t.one_off_auto)
          ), 0)::text as one_off_expenses,
          coalesce(sum(t.amount) filter (
            where t.amount > 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
              and coalesce(t.one_off_override, t.one_off_auto)
          ), 0)::text as one_off_income
        from transactions t
@@ -773,10 +765,7 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
          left join categories c on c.id = t.category_id
          where t.amount < 0
            and t.kind <> 'interne_overboeking'
-           and t.category_id is distinct from 'sparen'
-           and t.category_id is distinct from 'potje-opname'
-           and t.category_id is distinct from 'ontsparen'
-           and t.category_id is distinct from 'beleggen'
+           and ${notNonSpendingCategorySql("t.category_id")}
            and t.booked_at >= $1::date
            and t.booked_at < $2::date
          group by t.category_id, c.name
@@ -1173,11 +1162,14 @@ export function forecastFromProjection(bundle: ForecastSourceBundle, projection:
     paymentBalance: projection.openingBalance,
     availableToSpend: projection.safeToSpend,
     shortfall: projection.shortfall,
+    limitedBy: projection.limitedBy,
     lowPoint: projection.lowPoint,
     expectedIncome: projection.bridge.expectedIncome,
     scheduledExpenses: projection.bridge.scheduledExpenses,
     expectedVariableExpenses: projection.bridge.expectedVariableExpenses,
     explicitReservations: projection.bridge.explicitReservations,
+    cycleSurplus: projection.bridge.cycleSurplus,
+    liquidityLimit: projection.bridge.liquidityLimit,
     uncertaintyMargin: projection.bridge.uncertaintyMargin,
     dailyVariableRate: projection.dailyVariableRate,
     dailyAmount: projection.dailyAmount,
@@ -1210,6 +1202,8 @@ export function inferRecurringIncomes(
   const groups = new Map<string, typeof rows>();
   for (const row of rows) {
     if (row.booked_on > asOf || !Number.isFinite(Number(row.amount)) || Number(row.amount) <= 0) continue;
+    // Extra withdrawals from the own business are never structural income.
+    if (isNonStructuralIncomeCategory(row.category_id)) continue;
     const key = row.label.trim().toLowerCase();
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
@@ -1301,39 +1295,27 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
          coalesce(sum(t.amount) filter (
            where t.amount > 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
          ), 0)::text as income,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.kind <> 'interne_overboeking'), 0)::text as expenses,
          coalesce(sum(abs(t.amount)) filter (
            where t.amount < 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
          ), 0)::text as spendable_expenses,
-         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'sparen'), 0)::text as savings,
+         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and ${savingsDepositCategorySql("t.category_id")}), 0)::text as savings,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
-         coalesce(sum(t.amount) filter (where t.amount > 0 and t.category_id in ('sparen', 'potje-opname', 'ontsparen')), 0)::text as withdrawals,
+         coalesce(sum(t.amount) filter (where t.amount > 0 and ${savingsTransferCategorySql("t.category_id")}), 0)::text as withdrawals,
          coalesce(sum(abs(t.amount)) filter (
            where t.amount < 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
              and coalesce(t.one_off_override, t.one_off_auto)
          ), 0)::text as one_off_expenses,
          coalesce(sum(t.amount) filter (
            where t.amount > 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
              and coalesce(t.one_off_override, t.one_off_auto)
          ), 0)::text as one_off_income
        from transactions t
@@ -1460,18 +1442,12 @@ export async function searchTransactionsFromDatabase(filters: TransactionSearchF
          coalesce(sum(t.amount) filter (
            where t.amount > 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
          ), 0)::text as income,
          coalesce(sum(abs(t.amount)) filter (
            where t.amount < 0
              and t.kind <> 'interne_overboeking'
-             and t.category_id is distinct from 'sparen'
-             and t.category_id is distinct from 'potje-opname'
-             and t.category_id is distinct from 'ontsparen'
-             and t.category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("t.category_id")}
          ), 0)::text as expenses,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
          coalesce(sum(abs(t.amount)) filter (where t.kind = 'interne_overboeking'), 0)::text as internal
@@ -1643,18 +1619,12 @@ export async function getAccountDetailFromDatabase(accountId: string): Promise<A
          coalesce(sum(amount) filter (
            where amount > 0
              and kind <> 'interne_overboeking'
-             and category_id is distinct from 'sparen'
-             and category_id is distinct from 'potje-opname'
-             and category_id is distinct from 'ontsparen'
-             and category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("category_id")}
          ), 0)::text as income,
          coalesce(sum(abs(amount)) filter (
            where amount < 0
              and kind <> 'interne_overboeking'
-             and category_id is distinct from 'sparen'
-             and category_id is distinct from 'potje-opname'
-             and category_id is distinct from 'ontsparen'
-             and category_id is distinct from 'beleggen'
+             and ${notNonSpendingCategorySql("category_id")}
          ), 0)::text as expenses,
          coalesce(sum(abs(amount)) filter (where amount < 0 and category_id = 'beleggen'), 0)::text as investments,
          coalesce(sum(abs(amount)) filter (where kind = 'interne_overboeking'), 0)::text as internal,
@@ -1880,18 +1850,8 @@ export async function updateTransactionCategory(transactionId: string, categoryI
          on conflict (id) do update set pattern = excluded.pattern, match_scope = excluded.match_scope, category_id = excluded.category_id, kind = excluded.kind, active = true`,
         [ruleId, pattern, matchScope, category.id, category.kind, transactionId],
       );
-      await client.query(
-        `update transactions
-         set category_id = $1, kind = $2, rule_applied = $3
-         where ${ruleMatchSql("transactions", "$4", "$5")}
-           and kind <> 'interne_overboeking'
-           and ${notManuallyCategorizedSql()}
-           and (
-             ($2 = 'inkomen' and amount > 0)
-             or ($2 <> 'inkomen' and amount < 0)
-           )`,
-        [category.id, category.kind, `Regel: ${pattern}`, pattern, matchScope],
-      );
+      // Same winner as re-applying all rules: a rule with an amount range keeps its matches.
+      await applyRuleToItsMatches({ pattern, matchScope, kind: category.kind }, client);
     }
 
     // One confirmed transaction is enough to classify other open transactions with
@@ -1961,6 +1921,8 @@ export async function getCategorizationRulesFromDatabase(): Promise<Categorizati
        r.kind,
        r.active,
        r.created_at,
+       r.min_amount::text,
+       r.max_amount::text,
        count(t.id) filter (
 	         where case r.match_scope
 	           when 'counterparty' then lower(coalesce(t.counterparty, '')) like '%' || lower(r.pattern) || '%'
@@ -1976,10 +1938,11 @@ export async function getCategorizationRulesFromDatabase(): Promise<Categorizati
              (r.kind = 'inkomen' and t.amount > 0)
              or (r.kind <> 'inkomen' and t.amount < 0)
            )
+           and ${ruleAmountRangeSql("t.amount", "r.min_amount", "r.max_amount")}
        ) as match_count
      from categorization_rules r
      left join transactions t on true
-	     group by r.id, r.pattern, r.match_scope, r.category_id, r.kind, r.active, r.created_at
+	     group by r.id, r.pattern, r.match_scope, r.category_id, r.kind, r.active, r.created_at, r.min_amount, r.max_amount
      order by r.active desc, r.created_at desc`,
   );
   return result.rows.map(mapCategorizationRule);
@@ -1995,6 +1958,8 @@ export async function getCategorizationRulesLightFromDatabase(): Promise<Categor
        kind,
        active,
        created_at,
+       min_amount::text,
+       max_amount::text,
        0::text as match_count
      from categorization_rules
      order by active desc, created_at desc`,
@@ -2929,13 +2894,9 @@ export async function importBankDataset(dataset: FinanceDataset): Promise<Import
   try {
     await client.query("begin");
 
+    // Only add missing categories: an import never renames, moves or re-activates existing ones.
     for (const category of dataset.categories) {
-      await client.query(
-        `insert into categories (id, name, parent, kind)
-         values ($1, $2, $3, $4)
-         on conflict (id) do update set name = excluded.name, parent = excluded.parent, kind = excluded.kind`,
-        [category.id, category.name, category.parent ?? null, category.kind],
-      );
+      await client.query(INSERT_MISSING_CATEGORY_SQL, [category.id, category.name, category.parent ?? null, category.kind]);
     }
 
     const importInsert = await client.query<{ id: string }>(
@@ -3021,8 +2982,15 @@ export async function importBankDataset(dataset: FinanceDataset): Promise<Import
       );
     }
 
+    // The built-in import patterns (bank-import.ts) may point at a category the household archived
+    // or deleted (e.g. "parkeren"): such a transaction stays open for the rules and the history
+    // instead of landing in an archived category or failing the import on the foreign key.
+    const activeCategoryIds = new Set((await client.query<{ id: string }>("select id from categories where valid_to is null")).rows.map((row) => row.id));
+
     for (const transaction of dataset.transactions) {
       const accountId = accountIdsByImportId.get(transaction.accountId) ?? transaction.accountId;
+      const categoryId = transaction.categoryId && activeCategoryIds.has(transaction.categoryId) ? transaction.categoryId : null;
+      const ruleApplied = transaction.categoryId && !categoryId ? null : transaction.ruleApplied ?? null;
       if (excludedAccountIds.has(accountId)) {
         skippedExcludedTransactions += 1;
         continue;
@@ -3041,10 +3009,10 @@ export async function importBankDataset(dataset: FinanceDataset): Promise<Import
           transaction.counterAccount ?? null,
           transaction.description,
           transaction.amount,
-          transaction.categoryId,
+          categoryId,
           transaction.kind,
           transaction.internalTransferGroup ?? null,
-          transaction.ruleApplied ?? null,
+          ruleApplied,
         ],
       );
       insertedTransactions += insert.rowCount ?? 0;
@@ -3228,8 +3196,7 @@ export async function saveCategoryRecord(input: { id?: string; name: string; par
 }
 
 export async function archiveCategory(categoryId: string) {
-  const protectedCategoryIds = new Set(["intern", "potje-opname", "ontsparen", "overig", "overig-inkomen"]);
-  if (protectedCategoryIds.has(categoryId)) return;
+  if ((PROTECTED_CATEGORY_IDS as readonly string[]).includes(categoryId)) return;
 
   const usage = await query<{ name: string; total: string }>(
     `select
@@ -3253,7 +3220,7 @@ export async function archiveCategory(categoryId: string) {
   }
 }
 
-export async function saveCategorizationRule(input: { id?: string; pattern: string; categoryId: string; matchScope?: CategorizationRuleScope }) {
+export async function saveCategorizationRule(input: { id?: string; pattern: string; categoryId: string; matchScope?: CategorizationRuleScope; minAmount?: number | null; maxAmount?: number | null }) {
   const categoryResult = await query<CategoryRow>("select id, name, parent, kind, valid_to from categories where id = $1", [input.categoryId]);
   const category = categoryResult.rows[0];
   if (!category) throw new Error("Categorie niet gevonden.");
@@ -3261,26 +3228,55 @@ export async function saveCategorizationRule(input: { id?: string; pattern: stri
 
   const matchScope = input.matchScope ?? "all";
   const pattern = normalizeRulePattern(input.pattern);
-  const id = input.id || stableId("rule", `${matchScope}|${pattern}|${input.categoryId}`);
+  const range = { minAmount: input.minAmount ?? null, maxAmount: input.maxAmount ?? null };
+  validateRuleAmountRange(range);
+  const id = input.id || stableId("rule", `${matchScope}|${pattern}|${input.categoryId}${ruleAmountRangeIdSuffix(range)}`);
   await query(
-    `insert into categorization_rules (id, pattern, match_scope, category_id, kind, active)
-     values ($1, $2, $3, $4, $5, true)
-     on conflict (id) do update set pattern = excluded.pattern, match_scope = excluded.match_scope, category_id = excluded.category_id, kind = excluded.kind, active = true`,
-    [id, pattern, matchScope, category.id, category.kind],
+    `insert into categorization_rules (id, pattern, match_scope, category_id, kind, active, min_amount, max_amount)
+     values ($1, $2, $3, $4, $5, true, $6, $7)
+     on conflict (id) do update set pattern = excluded.pattern, match_scope = excluded.match_scope, category_id = excluded.category_id, kind = excluded.kind, active = true, min_amount = excluded.min_amount, max_amount = excluded.max_amount`,
+    [id, pattern, matchScope, category.id, category.kind, range.minAmount, range.maxAmount],
   );
   // A rule the user creates may re-categorise existing transactions, except manually chosen ones.
   if (pattern && category.kind !== "interne_overboeking") {
-    const result = await query(
-      `update transactions
-       set category_id = $1, kind = $2, rule_applied = $3
-       where ${ruleMatchSql("transactions", "$4", "$5")}
+    const updated = await applyRuleToItsMatches({ pattern, matchScope, kind: category.kind, ...range });
+    if (updated) await refreshOneOffClassificationsSafely();
+  }
+}
+
+/**
+ * Re-categorises the transactions one (just saved) rule matches. The winner per
+ * transaction is decided by all active rules in application order, so a new rule
+ * without amount range never overrides a more specific rule with a range (e.g. a
+ * catch-all "Vdmeer Consultancy" rule next to a 4.000–5.500 rule).
+ */
+async function applyRuleToItsMatches(rule: { pattern: string; matchScope: CategorizationRuleScope; kind: Category["kind"]; minAmount?: number | null; maxAmount?: number | null }, client?: PoolClient) {
+  const run = async (connection: PoolClient) => {
+    const matched = await connection.query<{ id: string }>(
+      `select id from transactions
+       where ${ruleMatchSql("transactions", "$1", "$2")}
          and kind <> 'interne_overboeking'
          and internal_transfer_group is null
          and ${notManuallyCategorizedSql()}
-         and (($2 = 'inkomen' and amount > 0) or ($2 <> 'inkomen' and amount < 0))`,
-      [category.id, category.kind, `Regel: ${pattern}`, pattern, matchScope],
+         and (($3 = 'inkomen' and amount > 0) or ($3 <> 'inkomen' and amount < 0))
+         and ${ruleAmountRangeSql("amount", "$4", "$5")}`,
+      [rule.pattern, rule.matchScope, rule.kind, rule.minAmount ?? null, rule.maxAmount ?? null],
     );
-    if (result.rowCount) await refreshOneOffClassificationsSafely();
+    if (!matched.rows.length) return 0;
+    return applyActiveRules(connection, matched.rows.map((row) => row.id));
+  };
+  if (client) return run(client);
+  const connection = await getPool().connect();
+  try {
+    await connection.query("begin");
+    const updated = await run(connection);
+    await connection.query("commit");
+    return updated;
+  } catch (error) {
+    await connection.query("rollback");
+    throw error;
+  } finally {
+    connection.release();
   }
 }
 
@@ -3322,26 +3318,24 @@ export async function installMarketMappingPreset() {
     await client.query("begin");
     await ensureDefaultCategories(client);
 
+    // Missing preset categories are added; existing ones keep their name, group and archive state.
     for (const category of marketCategories) {
-      await client.query(
-        `insert into categories (id, name, parent, kind)
-         values ($1, $2, $3, $4)
-         on conflict (id) do update set name = excluded.name, parent = excluded.parent, kind = excluded.kind, valid_to = null`,
-        [category.id, category.name, category.parent ?? null, category.kind],
-      );
+      await client.query(INSERT_MISSING_CATEGORY_SQL, [category.id, category.name, category.parent ?? null, category.kind]);
     }
 
     await client.query("delete from categorization_rules");
 
     const uniqueRules = new Set<string>();
     for (const rule of marketMappingRules) {
-      uniqueRules.add(rule.id);
-      await client.query(
+      // A rule never points at an archived category.
+      const inserted = await client.query(
         `insert into categorization_rules (id, pattern, match_scope, category_id, kind, active)
-         values ($1, $2, $3, $4, $5, true)
+         select $1, $2, $3, $4, $5, true
+         where exists (select 1 from categories where id = $4 and valid_to is null)
          on conflict (id) do update set pattern = excluded.pattern, match_scope = excluded.match_scope, category_id = excluded.category_id, kind = excluded.kind, active = true`,
         [rule.id, rule.pattern, rule.matchScope ?? "counterparty_description", rule.categoryId, rule.kind],
       );
+      if (inserted.rowCount) uniqueRules.add(rule.id);
     }
 
     await client.query(
@@ -3390,9 +3384,15 @@ export async function repairInternalTransfers() {
   }
 }
 
-async function applyActiveRules(client: PoolClient) {
-  const rules = await client.query<{ pattern: string; match_scope: CategorizationRuleScope; category_id: string; kind: Transaction["kind"] }>(
-    "select pattern, match_scope, category_id, kind from categorization_rules where active = true order by length(pattern), created_at, id",
+/**
+ * Applies all active rules in application order. With `transactionIds` only those
+ * transactions are touched (used after saving one rule, so its matches get the
+ * same winner as "Alle regels opnieuw toepassen" would give them).
+ */
+async function applyActiveRules(client: PoolClient, transactionIds?: string[]) {
+  // Most specific last: a later rule overwrites an earlier one, so ranged rules win (see rule-amount-range.ts).
+  const rules = await client.query<{ pattern: string; match_scope: CategorizationRuleScope; category_id: string; kind: Transaction["kind"]; min_amount: string | null; max_amount: string | null }>(
+    `select pattern, match_scope, category_id, kind, min_amount::text, max_amount::text from categorization_rules where active = true order by ${RULE_APPLICATION_ORDER_SQL}`,
   );
 
   let updated = 0;
@@ -3407,8 +3407,10 @@ async function applyActiveRules(client: PoolClient) {
            or ($2 <> 'inkomen' and amount < 0)
          )
          and ${notManuallyCategorizedSql()}
-         and ${ruleMatchSql("transactions", "$4", "$5")}`,
-      [rule.category_id, rule.kind, `Regel: ${rule.pattern}`, rule.pattern, rule.match_scope],
+         and ${ruleMatchSql("transactions", "$4", "$5")}
+         and ${ruleAmountRangeSql("amount", "$6", "$7")}
+         and ($8::text[] is null or id = any($8::text[]))`,
+      [rule.category_id, rule.kind, `Regel: ${rule.pattern}`, rule.pattern, rule.match_scope, rule.min_amount, rule.max_amount, transactionIds ?? null],
     );
     updated += result.rowCount ?? 0;
   }
@@ -3428,6 +3430,9 @@ async function applyHistoricalCategoryMatches(client: PoolClient) {
          and t.kind <> 'interne_overboeking'
          and t.internal_transfer_group is null
          and ${notManuallyCategorizedSql("t")}
+         -- A transfer to or from an own account never inherits a category from history:
+         -- it stays open for the internal-transfer logic.
+         and not ${ownCounterAccountSql("t.counter_account")}
      ), matched_history as (
        select
          target.id,
@@ -3448,6 +3453,7 @@ async function applyHistoricalCategoryMatches(client: PoolClient) {
         and history.category_id not in ('overig', 'overig-inkomen')
         and history.kind <> 'interne_overboeking'
         and sign(history.amount) = target.amount_sign
+        and not ${ownCounterAccountSql("history.counter_account")}
         and (
           (target.counter_account is not null and nullif(trim(history.counter_account), '') = target.counter_account)
           or (
@@ -3801,14 +3807,14 @@ async function resetOrphanedInternalTransfers(client: PoolClient) {
   return Number(result.rows[0]?.updated ?? 0);
 }
 
+/**
+ * Adds missing default categories only. Existing rows keep the user's name,
+ * group (parent), kind and archive state (valid_to): imports and re-applying
+ * rules must never silently undo a category restructuring.
+ */
 async function ensureDefaultCategories(client: PoolClient) {
   for (const category of defaultCategories) {
-    await client.query(
-      `insert into categories (id, name, parent, kind)
-       values ($1, $2, $3, $4)
-       on conflict (id) do update set name = excluded.name, parent = excluded.parent, kind = excluded.kind, valid_to = null`,
-      [category.id, category.name, category.parent ?? null, category.kind],
-    );
+    await client.query(INSERT_MISSING_CATEGORY_SQL, [category.id, category.name, category.parent ?? null, category.kind]);
   }
 }
 
@@ -3904,6 +3910,8 @@ interface RuleRow {
   active: boolean;
   match_count: string;
   created_at: Date | string;
+  min_amount?: string | null;
+  max_amount?: string | null;
 }
 
 interface ImportMappingPresetRow {
@@ -4105,6 +4113,8 @@ function mapCategorizationRule(row: RuleRow): CategorizationRule {
     active: row.active,
     matchCount: Number(row.match_count),
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    minAmount: row.min_amount == null ? undefined : Number(row.min_amount),
+    maxAmount: row.max_amount == null ? undefined : Number(row.max_amount),
   };
 }
 
@@ -4297,10 +4307,7 @@ function buildTransactionWhere(filters: TransactionSearchFilters) {
   if (filters.kind === "uitgaven") {
     conditions.push("t.amount < 0");
     conditions.push("t.kind <> 'interne_overboeking'");
-    conditions.push("t.category_id is distinct from 'sparen'");
-    conditions.push("t.category_id is distinct from 'potje-opname'");
-    conditions.push("t.category_id is distinct from 'ontsparen'");
-    conditions.push("t.category_id is distinct from 'beleggen'");
+    conditions.push(notNonSpendingCategorySql("t.category_id"));
   } else if (filters.kind && filters.kind !== "alle") {
     conditions.push(`t.kind = ${add(filters.kind)}`);
   }

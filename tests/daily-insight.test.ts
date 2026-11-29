@@ -10,7 +10,7 @@ const categories: Category[] = [
 ];
 
 const forecast: DashboardCashflowForecast = {
-  calculationVersion: "3.0.0",
+  calculationVersion: "3.1.0",
   asOf: "2026-09-20",
   horizon: { date: "2026-10-21", reason: "minimum_days" },
   horizonDays: 31,
@@ -18,11 +18,14 @@ const forecast: DashboardCashflowForecast = {
   paymentBalance: 1000,
   availableToSpend: 500,
   shortfall: false,
+  limitedBy: "low_point",
   lowPoint: { date: "2026-09-30", balance: 500 },
   expectedIncome: 0,
   scheduledExpenses: 300,
   expectedVariableExpenses: 200,
   explicitReservations: 0,
+  cycleSurplus: 800,
+  liquidityLimit: 300,
   uncertaintyMargin: 0,
   dailyVariableRate: 20,
   dailyAmount: 16.13,
@@ -85,11 +88,24 @@ test("een tekort krijgt voorrang op een snel uitgaventempo", () => {
     transactions: [...history, expense("s", "2026-09-05", 400)],
     categories,
     month: "2026-09",
-    forecast: { ...forecast, availableToSpend: -125, shortfall: true, dailyAmount: undefined },
+    forecast: { ...forecast, availableToSpend: -125, cycleSurplus: -125, liquidityLimit: 0, limitedBy: "income", shortfall: true, dailyAmount: undefined },
     reviewCount: 0,
     today,
   });
-  assert.match(insight.title, /€\s?125/);
-  assert.match(insight.title, /tekort vóór 30 september/);
+  assert.equal(insight.title, "Je inkomen dekt deze maand je uitgaven niet.");
+  assert.match(insight.detail, /€\s?125 tekort t\/m 21 oktober; dat komt uit je buffer of spaargeld/);
   assert.equal(insight.href, "/planning");
+});
+
+test("een tekort door het laagste saldo noemt de datum", () => {
+  const insight = getDailyMoneyInsight({
+    transactions: history,
+    categories,
+    month: "2026-09",
+    forecast: { ...forecast, availableToSpend: -40, lowPoint: { date: "2026-09-30", balance: -40 }, shortfall: true, dailyAmount: undefined },
+    reviewCount: 0,
+    today,
+  });
+  assert.equal(insight.title, "Je saldo zakt op 30 september onder nul.");
+  assert.match(insight.detail, /€\s?40 tekort/);
 });

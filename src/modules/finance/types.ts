@@ -37,6 +37,9 @@ export interface CategorizationRule {
   active: boolean;
   matchCount: number;
   createdAt: string;
+  /** Optional inclusive bounds on |amount|; see rule-amount-range.ts. */
+  minAmount?: number;
+  maxAmount?: number;
 }
 
 export interface Transaction {

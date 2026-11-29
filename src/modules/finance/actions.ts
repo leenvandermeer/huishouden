@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { parseRuleAmount } from "./rule-amount-range";
 import { redirect } from "next/navigation";
 import { requireMutableUser } from "@/modules/auth/service";
 import type { AccountType, Frequency } from "@/modules/finance/types";
@@ -297,9 +298,11 @@ export async function saveRule(formData: FormData) {
   const categoryId = String(formData.get("categoryId") ?? "");
   const matchScope = parseRuleScope(formData.get("matchScope"));
   if (!pattern || !categoryId) return;
+  const minAmount = parseRuleAmount(formData.get("minAmount")) ?? null;
+  const maxAmount = parseRuleAmount(formData.get("maxAmount")) ?? null;
 
-  await saveCategorizationRule({ id, pattern, categoryId, matchScope });
-  await writeAuditLog({ actorUserId: user.id, eventType: "rule.saved", entityType: "categorization_rule", entityId: id ?? pattern, details: { id, pattern, categoryId, matchScope } });
+  await saveCategorizationRule({ id, pattern, categoryId, matchScope, minAmount, maxAmount });
+  await writeAuditLog({ actorUserId: user.id, eventType: "rule.saved", entityType: "categorization_rule", entityId: id ?? pattern, details: { id, pattern, categoryId, matchScope, minAmount, maxAmount } });
   revalidatePath("/mappingregels");
   revalidatePath("/categorieen");
 }

@@ -1,14 +1,62 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildHistoricalDailyRates, estimateDailyVariableRate, estimateVariableExpensesUntil, hasLimitedSpendingHistory } from "../src/modules/finance/forecast-variable-expenses";
+import { AVERAGE_DAYS_PER_MONTH, buildHistoricalDailyRates, estimateDailyVariableRate, estimateVariableExpensesUntil, hasLimitedSpendingHistory, medianMonthlyTotal, monthlySpendingTotals } from "../src/modules/finance/forecast-variable-expenses";
+import { isNonSpendingCategory, isSavingsTransferCategory, NON_SPENDING_CATEGORY_IDS, notNonSpendingCategorySql } from "../src/modules/finance/financial-contract";
 
-test("verwacht variabel uitgaventempo is de mediaan van het historische dagtempo per categorie", () => {
-  // mediaan 22 × 3 dagen + mediaan 10 × 3 dagen
+test("verwacht variabel uitgaventempo is de mediaan van de maandtotalen, niet de som van medianen per categorie", () => {
+  // Month totals 28, 32, 212 → median 32 per day-equivalent × 3 days.
   const result = estimateVariableExpensesUntil([
     { historicalDailyRates: [20, 22, 200] },
-    { historicalDailyRates: [8, 10, 12, 10, 9, 11] },
+    { historicalDailyRates: [8, 10, 12] },
   ], "2026-09-21", "2026-09-24");
   assert.equal(result, 96);
+});
+
+test("meldingscasus 3.1: maanden mei–okt geven een mediaan van 4.897,50 per maand", () => {
+  const months = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"];
+  const totals = [5146, 4649, 7002, 4037, 3688, 5763];
+  const transactions = months.flatMap((month, index) => [
+    { categoryId: "boodschappen", date: `${month}-08`, amount: -Math.round(totals[index] * 0.6) },
+    { categoryId: "webwinkels", date: `${month}-18`, amount: -(totals[index] - Math.round(totals[index] * 0.6)) },
+  ]);
+  const rows = buildHistoricalDailyRates({ asOf: "2026-11-29", categoryIds: ["boodschappen", "webwinkels"], transactions, firstCoveredMonth: "2026-04" });
+  assert.deepEqual(monthlySpendingTotals(rows), totals);
+  assert.equal(medianMonthlyTotal(monthlySpendingTotals(rows)), 4897.5);
+  assert.equal(estimateDailyVariableRate(rows), Math.round((4897.5 / AVERAGE_DAYS_PER_MONTH) * 100) / 100);
+  assert.equal(estimateDailyVariableRate(rows), 160.9);
+  assert.equal(hasLimitedSpendingHistory(rows), false);
+});
+
+test("categorieën die niet elke maand voorkomen onderschatten het tempo niet langer", () => {
+  // Three categories, each €600 in two of the six months: every month totals €600.
+  const months = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"];
+  const categories = ["kleding", "huis-tuin", "cadeaus"];
+  const transactions = months.map((month, index) => ({ categoryId: categories[index % 3], date: `${month}-12`, amount: -600 }));
+  const rows = buildHistoricalDailyRates({ asOf: "2026-11-29", categoryIds: categories, transactions, firstCoveredMonth: "2026-04" });
+  // The old method (sum of per-category medians) would give 0 here.
+  assert.equal(medianMonthlyTotal(monthlySpendingTotals(rows)), 600);
+  assert.equal(estimateDailyVariableRate(rows), 19.71);
+});
+
+test("banksparen telt niet als uitgave en niet in het tempo", () => {
+  const rows = buildHistoricalDailyRates({
+    asOf: "2026-11-29",
+    categoryIds: ["boodschappen", "banksparen", "sparen"],
+    transactions: [
+      { categoryId: "boodschappen", date: "2026-10-10", amount: -310 },
+      { categoryId: "banksparen", date: "2026-10-25", amount: -1500 },
+      { categoryId: "sparen", date: "2026-10-26", amount: -500 },
+    ],
+    firstCoveredMonth: "2026-09",
+  });
+  assert.deepEqual(rows.map((row) => row.categoryId), ["boodschappen"]);
+  assert.deepEqual(monthlySpendingTotals(rows), [310]);
+  assert.ok(NON_SPENDING_CATEGORY_IDS.includes("banksparen"));
+  assert.equal(isNonSpendingCategory("banksparen"), true);
+  assert.equal(isSavingsTransferCategory("banksparen"), true);
+  // The SQL predicate used by the tempo, the expense filter and the monthly series excludes banksparen.
+  assert.match(notNonSpendingCategorySql("t.category_id"), /'banksparen'/);
+  assert.match(notNonSpendingCategorySql("t.category_id"), /^coalesce\(t\.category_id, ''\) not in \(/);
 });
 
 test("het historische tempo loopt door over de maandgrens tot de horizon", () => {
@@ -42,7 +90,8 @@ test("het tempo is gelijk met of zonder een eenmalige post, ook bij één maand 
   const without = buildHistoricalDailyRates({ ...base, transactions: ordinary });
   const withOneOff = buildHistoricalDailyRates({ ...base, transactions: [...ordinary, boxspring] });
   assert.deepEqual(withOneOff, without);
-  assert.equal(estimateDailyVariableRate(withOneOff), 12);
+  // (62 + 310) / 30,4375 days.
+  assert.equal(estimateDailyVariableRate(withOneOff), 12.22);
   // The month with the one-off still counts as (limited) history.
   assert.equal(hasLimitedSpendingHistory(withOneOff), true);
   assert.deepEqual(withOneOff.map((row) => row.historicalDailyRates?.length), [1, 1]);

@@ -7,13 +7,14 @@ import {
   resolveForecastHorizon,
   type ForecastHorizonReason,
   type SafeToSpendBridge,
+  type SafeToSpendLimit,
 } from "./financial-contract";
 import type { ForecastConfidence, ForecastEvidenceStatus } from "./forecast-evidence";
 import { recurringOccurrence } from "./recurrence";
 import type { Frequency } from "./types";
 
 /**
- * One shared cash-flow engine (financieel rekencontract v3) for Vandaag,
+ * One shared cash-flow engine (financieel rekencontract v3.1) for Vandaag,
  * Planning, Scenario and exports. Pure: all data comes in through the input.
  */
 
@@ -66,7 +67,7 @@ export interface CashflowProjectionInput {
   asOf: string;
   /** Balance of the payment accounts only (S₀). */
   openingBalance: number;
-  /** Ordinary daily spending r: sum of the median daily rates per variable category. */
+  /** Ordinary daily spending r: median of the monthly variable totals / average month length. */
   dailyVariableRate: number;
   sources: ProjectionSource[];
   skippedEventKeys?: Set<string>;
@@ -87,8 +88,13 @@ export interface CashflowProjection {
   events: ProjectedEvent[];
   days: ProjectedDay[];
   lowPoint: { date: string; balance: number };
+  /** Bpre(H): projected balance at the end of day H − 1 (the cycle is [asOf, H)). */
+  horizonBalance: number;
+  /** min(Bpre(H) − S₀, lowest balance) − uncertainty margin (rekencontract 3.1). */
   safeToSpend: number;
   shortfall: boolean;
+  /** "income" when the cycle surplus decides, "low_point" when the lowest balance does. */
+  limitedBy: SafeToSpendLimit;
   bridge: SafeToSpendBridge;
   /** max(safe, 0) / days to the horizon; undefined on a shortfall. */
   dailyAmount?: number;
@@ -129,24 +135,28 @@ export function projectCashflow(input: CashflowProjectionInput): CashflowProject
     days.push({ date, beforeIncome: fromCents(beforeIncome), end: fromCents(balance) });
   }
 
-  const withinHorizon = days.filter((day) => day.date <= horizon.date);
-  const low = withinHorizon.reduce((lowest, day) => (day.beforeIncome < lowest.beforeIncome ? day : lowest), withinHorizon[0]);
-  const lowDate = low.date;
-  const upToLow = events.filter((event) => event.date <= lowDate);
+  // The cycle is [asOf, H): everything on day H (expenses and income) belongs to the next cycle.
+  // Bpre(H) is therefore the balance at the end of day H − 1.
+  const cycleEnd = addDays(horizon.date, -1);
+  const inCycleDays = days.filter((day) => day.date <= cycleEnd);
+  const low = inCycleDays.reduce((lowest, day) => (day.beforeIncome < lowest.beforeIncome ? day : lowest), inCycleDays[0]);
+  const lastCycleDay = inCycleDays[inCycleDays.length - 1];
+  const inCycle = events.filter((event) => event.date < horizon.date);
   const sumCents = (items: ProjectedEvent[]) => items.reduce((sum, item) => sum + toCents(item.amount), 0);
-  const incomeCents = sumCents(upToLow.filter((event) => event.direction === "income" && event.date < lowDate));
-  const fixedCents = sumCents(upToLow.filter((event) => event.direction === "expense" && event.sourceType !== "reservation"));
-  const reservationCents = sumCents(upToLow.filter((event) => event.direction === "expense" && event.sourceType === "reservation"));
-  const daysToLow = daysBetween(asOf, lowDate);
-  const variableCents = rateCents * daysToLow;
+  const incomeCents = sumCents(inCycle.filter((event) => event.direction === "income"));
+  const fixedCents = sumCents(inCycle.filter((event) => event.direction === "expense" && event.sourceType !== "reservation"));
+  const reservationCents = sumCents(inCycle.filter((event) => event.direction === "expense" && event.sourceType === "reservation"));
+  const horizonDays = Math.max(daysBetween(asOf, horizon.date), 1);
+  const tempoDays = daysBetween(asOf, cycleEnd);
+  const variableCents = rateCents * tempoDays;
 
-  const incomesUntilLow = upToLow.filter((event) => event.direction === "income" && event.sourceType === "income");
+  const incomesInCycle = inCycle.filter((event) => event.direction === "income" && event.sourceType === "income");
   const uncertaintyMargin = calculateForecastUncertaintyMargin({
-    estimatedExpenses: upToLow.filter((event) => event.direction === "expense" && event.estimated).map((event) => ({ amount: event.amount, confidence: event.confidence })),
+    estimatedExpenses: inCycle.filter((event) => event.direction === "expense" && event.estimated).map((event) => ({ amount: event.amount, confidence: event.confidence })),
     expectedVariableExpenses: fromCents(variableCents),
-    daysUntilHorizon: daysToLow,
-    incomeConfidence: weakestConfidence(incomesUntilLow.filter((event) => event.status !== "manual").map((event) => event.confidence)),
-    incomeStatus: incomesUntilLow.some((event) => event.status === "deviation") ? "deviation" : undefined,
+    daysUntilHorizon: Math.max(tempoDays, 1),
+    incomeConfidence: weakestConfidence(incomesInCycle.filter((event) => event.status !== "manual").map((event) => event.confidence)),
+    incomeStatus: incomesInCycle.some((event) => event.status === "deviation") ? "deviation" : undefined,
     limitedSpendingHistory: input.limitedSpendingHistory,
   });
 
@@ -157,9 +167,9 @@ export function projectCashflow(input: CashflowProjectionInput): CashflowProject
     explicitReservations: fromCents(reservationCents),
     expectedVariableExpenses: fromCents(variableCents),
     uncertaintyMargin,
-    lowPointDate: lowDate,
+    lowPointBalance: low.beforeIncome,
+    lowPointDate: low.date,
   });
-  const horizonDays = Math.max(daysBetween(asOf, horizon.date), 1);
 
   return {
     contractVersion: calculation.contractVersion,
@@ -171,9 +181,11 @@ export function projectCashflow(input: CashflowProjectionInput): CashflowProject
     dailyVariableRate: fromCents(rateCents),
     events,
     days,
-    lowPoint: { date: lowDate, balance: calculation.lowPoint.balance },
+    lowPoint: { date: low.date, balance: low.beforeIncome },
+    horizonBalance: lastCycleDay.end,
     safeToSpend: calculation.safeToSpend,
     shortfall: calculation.shortfall,
+    limitedBy: calculation.limitedBy,
     bridge: calculation.bridge,
     dailyAmount: calculation.shortfall ? undefined : roundMoney(Math.max(calculation.safeToSpend, 0) / horizonDays),
   };

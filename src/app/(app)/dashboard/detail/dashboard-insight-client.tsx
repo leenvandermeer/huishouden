@@ -20,6 +20,7 @@ import { Button, StatusBadge } from "@/components/ui";
 import { observeTheme, readChartTheme, withAlpha, type ChartTheme } from "@/lib/chart-theme";
 import { formatCurrency, formatMonthLabel, formatShortMonth } from "@/lib/format";
 import type { DashboardInsight } from "@/modules/finance/repository";
+import { isNonSpendingCategory } from "@/modules/finance/financial-contract";
 import { moneyFlowLabels, resultLabel, resultStatus } from "@/modules/finance/ux-labels";
 
 type InsightRow = DashboardInsight["balanceSeries"][number];
@@ -288,7 +289,7 @@ function MonthFlowPanel({ row }: { row?: InsightRow }) {
 function CategoryPanel({ rows, month }: { rows: CategoryRow[]; month?: string }) {
   const expenseRows = rows
     .filter((row) => ["vaste_last", "reservering", "variabele_uitgave"].includes(row.kind))
-    .filter((row) => row.categoryId !== "sparen" && row.categoryId !== "beleggen")
+    .filter((row) => !isNonSpendingCategory(row.categoryId))
     .sort((a, b) => b.amount - a.amount);
   const max = Math.max(...expenseRows.map((row) => row.amount), 1);
 

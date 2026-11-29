@@ -56,22 +56,26 @@ export function toFilteredTransactionsCsv(input: {
 }
 
 export function toTodayCalculationCsv(forecast: DashboardCashflowForecast, exportedAt?: string) {
-  const metadata = csvMetadata("today_calculation", exportedAt, forecast.asOf, `horizon=${forecast.horizon.date};reason=${forecast.horizon.reason};low_point=${forecast.lowPoint.date};daily_rate=${forecast.dailyVariableRate}`);
+  const metadata = csvMetadata("today_calculation", exportedAt, forecast.asOf, `horizon=${forecast.horizon.date};reason=${forecast.horizon.reason};low_point=${forecast.lowPoint.date};limited_by=${forecast.limitedBy};daily_rate=${forecast.dailyVariableRate}`);
+  const horizon = forecast.horizon.date;
   const low = forecast.lowPoint.date;
-  const expenses = forecast.timeline.filter((item) => item.type === "expense" && item.date <= low && item.sourceType !== "reservation");
-  const incomes = forecast.timeline.filter((item) => item.type === "income" && item.date < low);
-  // Bridge to the low point: the amounts add up exactly to the result row.
+  const expenses = forecast.timeline.filter((item) => item.type === "expense" && item.date < horizon && item.sourceType !== "reservation");
+  const incomes = forecast.timeline.filter((item) => item.type === "income" && item.date < horizon);
+  // Bridge over the cycle [asOf, H) (rekencontract 3.1): addition and deduction rows add up exactly to the result.
+  // The current balance is information only (buffer) and not part of the sum.
   const rows: CsvValue[][] = [
     ["component", "date", "label", "amount", "estimated", "confidence", "source"],
-    ["balance", forecast.asOf, "Saldo nu (betaalrekeningen)", forecast.paymentBalance, false, "confirmed", "accounts"],
-    ["addition", low, "Verwachte inkomsten", forecast.expectedIncome, incomes.some((item) => item.estimated), weakestConfidence(incomes.map((item) => item.confidence)), "incomes"],
-    ["deduction", low, "Vaste lasten", negate(forecast.scheduledExpenses), expenses.some((item) => item.estimated), weakestConfidence(expenses.map((item) => item.confidence)), "fixed_expenses"],
-    ["deduction", low, "Reserveringen", negate(forecast.explicitReservations), false, "confirmed", "reservations"],
-    ["deduction", low, "Dagelijkse uitgaven", negate(forecast.expectedVariableExpenses), true, "calculated", "spending_history"],
-    ["low_point", low, "Laagste punt", forecast.lowPoint.balance, true, "calculated", "projection"],
-    ["deduction", low, "Onzekerheidsbuffer", negate(forecast.uncertaintyMargin), true, "calculated", "forecast_margin"],
-    ["result", low, forecast.shortfall ? "Tekort" : "Veilig te besteden", forecast.availableToSpend, forecast.state !== "planned", forecast.state === "planned" ? "confirmed" : "estimated", `contract:${forecast.calculationVersion}`],
-    ["per_day", forecast.horizon.date, "Per dag bovenop gewoon tempo", forecast.dailyAmount ?? "", true, "calculated", "projection"],
+    ["addition", horizon, "Inkomsten deze cyclus", forecast.expectedIncome, incomes.some((item) => item.estimated), weakestConfidence(incomes.map((item) => item.confidence)), "incomes"],
+    ["deduction", horizon, "Vaste lasten", negate(forecast.scheduledExpenses), expenses.some((item) => item.estimated), weakestConfidence(expenses.map((item) => item.confidence)), "fixed_expenses"],
+    ["deduction", horizon, "Reserveringen", negate(forecast.explicitReservations), false, "confirmed", "reservations"],
+    ["deduction", horizon, "Dagelijkse uitgaven", negate(forecast.expectedVariableExpenses), true, "calculated", "spending_history"],
+    ["subtotal", horizon, "Over van je inkomen", forecast.cycleSurplus, true, "calculated", "projection"],
+    ["deduction", low, `Beperkt door laagste saldo op ${low}`, negate(forecast.liquidityLimit), true, "calculated", "low_point"],
+    ["deduction", horizon, "Onzekerheidsbuffer", negate(forecast.uncertaintyMargin), true, "calculated", "forecast_margin"],
+    ["result", horizon, forecast.shortfall ? "Tekort" : "Veilig te besteden", forecast.availableToSpend, forecast.state !== "planned", forecast.state === "planned" ? "confirmed" : "estimated", `contract:${forecast.calculationVersion}`],
+    ["per_day", horizon, "Per dag bovenop gewoon tempo", forecast.dailyAmount ?? "", true, "calculated", "projection"],
+    ["info", forecast.asOf, "Op je betaalrekeningen (buffer, telt niet mee)", forecast.paymentBalance, false, "confirmed", "accounts"],
+    ["info", low, "Laagste punt", forecast.lowPoint.balance, true, "calculated", "projection"],
   ];
   return encodeExcelCsv([...metadata, [], ...rows]);
 }

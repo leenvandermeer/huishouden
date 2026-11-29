@@ -56,10 +56,12 @@ export function buildDecisionInsights(input: {
       question: "Blijft je geld de komende tijd boven nul?",
       conclusion: input.lowestBalance < 0
         ? `Nee. Het laagste verwachte saldo is ${formatEuro(input.lowestBalance)}; veilig te besteden is nu ${formatEuro(input.safeToSpend)}.`
-        : `Ja. Je laagste verwachte saldo is ${formatEuro(input.lowestBalance)} en je kunt nu ${formatEuro(input.safeToSpend)} veilig besteden.`,
+        : input.safeToSpend < 0
+          ? `Ja, je laagste verwachte saldo is ${formatEuro(input.lowestBalance)}. Maar je inkomen dekt je uitgaven niet: je komt ${formatEuro(Math.abs(input.safeToSpend))} tekort, dat uit je buffer of spaargeld komt.`
+          : `Ja. Je laagste verwachte saldo is ${formatEuro(input.lowestBalance)} en je kunt nu ${formatEuro(input.safeToSpend)} veilig besteden.`,
       href: "/planning?days=90",
       action: "Bekijk geldmomenten",
-      tone: input.lowestBalance < 0 ? "attention" : "positive",
+      tone: input.lowestBalance < 0 || input.safeToSpend < 0 ? "attention" : "positive",
     },
     {
       id: "spending",

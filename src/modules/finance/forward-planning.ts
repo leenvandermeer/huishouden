@@ -22,9 +22,10 @@ export interface ForwardPlanningModel {
   closingBalance: number;
   events: ForwardPlanningEvent[];
   weeks: Array<{ key: string; label: string; events: ForwardPlanningEvent[]; lowestBalance: number }>;
-  /** Same figure as Vandaag: lowest point within the v3 horizon minus the uncertainty margin. */
+  /** Same figure as Vandaag: min(Bpre(H) − S₀, lowest point) − uncertainty margin (rekencontract 3.1). */
   safeToSpend: number;
   shortfall: boolean;
+  limitedBy: CashflowProjection["limitedBy"];
   lowPoint: CashflowProjection["lowPoint"];
   horizon: CashflowProjection["horizon"];
   dailyVariableRate: number;
@@ -87,6 +88,7 @@ export function buildForwardPlanning(input: {
     })),
     safeToSpend: projection.safeToSpend,
     shortfall: projection.shortfall,
+    limitedBy: projection.limitedBy,
     lowPoint: projection.lowPoint,
     horizon: projection.horizon,
     dailyVariableRate: projection.dailyVariableRate,

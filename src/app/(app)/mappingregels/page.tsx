@@ -4,6 +4,7 @@ import { applyRules, deleteRule, saveRule } from "@/modules/finance/actions";
 import { requireUser } from "@/modules/auth/service";
 import { getFinanceMetadata } from "@/modules/finance/data-source";
 import { getCategorizationRulesLightFromDatabase, getTransactionCountFromDatabase } from "@/modules/finance/repository";
+import { formatRuleAmountRange, hasAmountRange } from "@/modules/finance/rule-amount-range";
 
 export default async function MappingRulesPage() {
   const [user, { categories }, rules, transactionCount] = await Promise.all([
@@ -67,12 +68,14 @@ export default async function MappingRulesPage() {
               Regel opslaan
             </Button>
           </div>
+          <AmountRangeFields idPrefix="new" />
         </form>
         ) : null}
 
         <section className="border border-border bg-[var(--color-surface)] p-5 md:p-6">
           <h2 className={CARD_LABEL}>Hoe werkt dit?</h2>
           <p className="mt-4 font-[family-name:var(--font-serif-house)] text-[0.95rem] leading-7 text-[var(--color-text-muted)]">Een regel herkent tekst op je bankafschrift en kiest daarna automatisch een categorie.</p>
+          <p className="mt-3 text-xs leading-5 text-[var(--color-text-muted)]">Met een bedraggrens geldt een regel alleen voor bedragen daartussen (grenzen tellen mee, plus of min maakt niet uit). Een regel met bedraggrens gaat voor een regel zonder grens.</p>
         </section>
       </section>
 
@@ -141,12 +144,16 @@ export default async function MappingRulesPage() {
                   <Button type="submit" size="sm" disabled={!rule.active}>
                     Wijzigen
                   </Button>
+                  <div className="sm:col-span-4">
+                    <AmountRangeFields idPrefix={rule.id} minAmount={rule.minAmount} maxAmount={rule.maxAmount} disabled={!rule.active} />
+                  </div>
                 </form>
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_minmax(0,1fr)]">
                     <Info label="Herkenning" value={rule.pattern} />
                     <Info label="Zoekt in" value={getScopeLabel(rule.matchScope)} />
                     <Info label="Categorie" value={getCategoryLabel(categories, rule.categoryId)} />
+                    {hasAmountRange(rule) ? <Info label="Bedrag" value={formatRuleAmountRange(rule)} /> : null}
                   </div>
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -154,6 +161,7 @@ export default async function MappingRulesPage() {
                     <StatusBadge tone={rule.active ? "success" : "neutral"}>{rule.active ? "Actief" : "Uit"}</StatusBadge>
                     <span>{getScopeLabel(rule.matchScope)}</span>
                     <span>{getCategoryLabel(categories, rule.categoryId)}</span>
+                    {hasAmountRange(rule) ? <StatusBadge tone="info">{formatRuleAmountRange(rule)}</StatusBadge> : null}
                   </div>
                   {canMutate ? <RuleDeleteButton ruleId={rule.id} active={rule.active} /> : null}
                 </div>
@@ -166,6 +174,25 @@ export default async function MappingRulesPage() {
       </section>
 
     </>
+  );
+}
+
+function AmountRangeFields({ idPrefix, minAmount, maxAmount, disabled = false }: { idPrefix: string; minAmount?: number; maxAmount?: number; disabled?: boolean }) {
+  const hasRange = minAmount != null || maxAmount != null;
+  return (
+    <details className="mt-3 text-xs" open={hasRange}>
+      <summary className="cursor-pointer text-[var(--color-text-muted)]">Bedraggrens (optioneel)</summary>
+      <div className="mt-2 grid max-w-md grid-cols-2 gap-3">
+        <div>
+          <FieldLabel htmlFor={`min-${idPrefix}`}>Bedrag van</FieldLabel>
+          <Input id={`min-${idPrefix}`} name="minAmount" inputMode="decimal" placeholder="4000" defaultValue={minAmount ?? ""} disabled={disabled} />
+        </div>
+        <div>
+          <FieldLabel htmlFor={`max-${idPrefix}`}>tot</FieldLabel>
+          <Input id={`max-${idPrefix}`} name="maxAmount" inputMode="decimal" placeholder="5500" defaultValue={maxAmount ?? ""} disabled={disabled} />
+        </div>
+      </div>
+    </details>
   );
 }
 

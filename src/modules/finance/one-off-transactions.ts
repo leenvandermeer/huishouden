@@ -1,4 +1,4 @@
-import { NON_SPENDING_CATEGORY_IDS, isStructuralIncomeCategory } from "./financial-contract";
+import { NON_SPENDING_CATEGORY_IDS, SAVINGS_TRANSFER_CATEGORY_IDS, isStructuralIncomeCategory } from "./financial-contract";
 import type { AccountType, TransactionKind } from "./types";
 
 /**
@@ -25,7 +25,7 @@ export const ONE_OFF_CATEGORY_FACTOR = 3;
 export const ONE_OFF_TOTAL_FACTOR = 0.4;
 export const ONE_OFF_HISTORY_MONTHS = 6;
 
-const SAVINGS_CREDIT_CATEGORY_IDS = new Set(["potje-opname", "ontsparen", "sparen"]);
+const SAVINGS_CREDIT_CATEGORY_IDS = new Set<string>(SAVINGS_TRANSFER_CATEGORY_IDS);
 const NON_SPENDING = new Set<string>(NON_SPENDING_CATEGORY_IDS);
 
 export interface OneOffInputTransaction {
