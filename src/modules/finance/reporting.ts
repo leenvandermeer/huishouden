@@ -2,6 +2,29 @@ import type { Account, Category, FixedExpense, SavingsPot, Transaction, Transact
 import { formatMonthLabel } from "@/lib/format";
 import { isInvestmentCategory, isSavingsDepositCategory, isSavingsTransferCategory, isStructuralIncomeCategory } from "./financial-contract";
 import { applyBusinessIncomeSplit, DEFAULT_BUSINESS_SALARY_CAP } from "./business-income";
+import { resultAmount, resultBucket, type ResultBucket } from "./monthly-result";
+
+type CategoryKindLookup = Map<string, string>;
+
+function categoryKindLookup(categories?: Category[]): CategoryKindLookup | undefined {
+  return categories ? new Map(categories.map((category) => [category.id, category.kind])) : undefined;
+}
+
+/**
+ * Bucket of a transaction under rekencontract 3.3.0 (see monthly-result.ts). The category kind
+ * comes from the categories; for a category that is not in the list (or without a list) the
+ * transaction kind stands in for it.
+ */
+function bucketOf(transaction: Transaction, kinds?: CategoryKindLookup): ResultBucket | undefined {
+  const categoryKind = transaction.categoryId ? kinds?.get(transaction.categoryId) ?? transaction.kind : undefined;
+  return resultBucket({ ...transaction, categoryKind });
+}
+
+/** Transactions of the active (not archived) accounts: the same scope as Inzicht and the year table. */
+export function reportTransactions(dataset: { accounts: Pick<Account, "id">[]; transactions: Transaction[] }) {
+  const active = new Set(dataset.accounts.map((account) => account.id));
+  return dataset.transactions.filter((transaction) => active.has(transaction.accountId));
+}
 
 export type ReportPeriodType = "month" | "quarter" | "year";
 export const REPORT_REFERENCE_WINDOWS = [3, 6, 12] as const;
@@ -58,8 +81,13 @@ export interface CashflowPeriodRow {
   savings: number;
   investments: number;
   withdrawals: number;
+  /** Positive amounts in `beleggen`: no income, no expense. */
+  investmentWithdrawals: number;
   internal: number;
   net: number;
+  /** "Onder aan de streep": income − spendableExpenses. */
+  result: number;
+  /** After savings and investing. */
   spendableNet: number;
 }
 
@@ -116,12 +144,13 @@ export function getReportPeriodLabel(period: string, periodType: ReportPeriodTyp
   return formatMonthLabel(period);
 }
 
-export function getCashflowByMonth(transactions: Transaction[]) {
-  return getCashflowByPeriod(transactions, "month");
+export function getCashflowByMonth(transactions: Transaction[], categories?: Category[]) {
+  return getCashflowByPeriod(transactions, "month", categories);
 }
 
-export function getCashflowByPeriod(transactions: Transaction[], periodType: ReportPeriodType = "month") {
+export function getCashflowByPeriod(transactions: Transaction[], periodType: ReportPeriodType = "month", categories?: Category[]) {
   const rows = new Map<string, CashflowPeriodRow>();
+  const kinds = categoryKindLookup(categories);
 
   for (const transaction of transactions) {
     const period = getReportPeriodKey(transaction.date, periodType);
@@ -137,8 +166,10 @@ export function getCashflowByPeriod(transactions: Transaction[], periodType: Rep
       savings: 0,
       investments: 0,
       withdrawals: 0,
+      investmentWithdrawals: 0,
       internal: 0,
       net: 0,
+      result: 0,
       spendableNet: 0,
     };
 
@@ -157,22 +188,29 @@ export function getCashflowByPeriod(transactions: Transaction[], periodType: Rep
         row.investments += amount;
         row.expenses += amount;
         row.reservations += amount;
+      } else {
+        row.investmentWithdrawals += transaction.amount;
       }
-    } else if (transaction.kind === "interne_overboeking") {
-      row.internal += Math.abs(transaction.amount);
-    } else if (transaction.amount > 0) {
-      row.income += transaction.amount;
     } else {
-      const amount = Math.abs(transaction.amount);
-      row.expenses += amount;
-      row.spendableExpenses += amount;
-      if (transaction.kind === "vaste_last") row.fixedExpenses += amount;
-      if (transaction.kind === "variabele_uitgave") row.variableExpenses += amount;
-      if (transaction.kind === "reservering") row.reservations += amount;
+      // Rekencontract 3.3.0: income and expenses per category kind, net of refunds.
+      const bucket = bucketOf(transaction, kinds);
+      if (!bucket) {
+        row.internal += Math.abs(transaction.amount);
+      } else if (bucket === "inkomen") {
+        row.income += transaction.amount;
+      } else {
+        const amount = resultAmount(bucket, transaction.amount);
+        row.expenses += amount;
+        row.spendableExpenses += amount;
+        if (bucket === "vaste_last") row.fixedExpenses += amount;
+        if (bucket === "variabele_uitgave") row.variableExpenses += amount;
+        if (bucket === "reservering") row.reservations += amount;
+      }
     }
 
     row.net = row.income - row.expenses;
-    row.spendableNet = row.income + row.withdrawals - row.spendableExpenses - row.savings - row.investments;
+    row.result = row.income - row.spendableExpenses;
+    row.spendableNet = row.income + row.withdrawals + row.investmentWithdrawals - row.spendableExpenses - row.savings - row.investments;
     rows.set(period, row);
   }
 
@@ -188,8 +226,10 @@ export function getCashflowByPeriod(transactions: Transaction[], periodType: Rep
       savings: roundMoney(row.savings),
       investments: roundMoney(row.investments),
       withdrawals: roundMoney(row.withdrawals),
+      investmentWithdrawals: roundMoney(row.investmentWithdrawals),
       internal: roundMoney(row.internal),
       net: roundMoney(row.net),
+      result: roundMoney(row.result),
       spendableNet: roundMoney(row.spendableNet),
     }))
     .sort((a, b) => comparePeriodsDesc(a.period, b.period));
@@ -211,7 +251,14 @@ export function getPrivateExpenseReport(
   // Business income is split per month into "Onderneming" (salary) and "Onderneming extra";
   // quarters and years are the sum of their months.
   const transactions = applyBusinessIncomeSplit(inputTransactions, options.businessSalaryCap ?? DEFAULT_BUSINESS_SALARY_CAP);
-  const referencePeriods = getCashflowByPeriod(transactions, periodType)
+  const kinds = categoryKindLookup(categories);
+  const inBucket = (transaction: Transaction, ...buckets: ResultBucket[]) => {
+    const bucket = bucketOf(transaction, kinds);
+    return bucket !== undefined && buckets.includes(bucket);
+  };
+  // Expenses count net: a refund (positive) lowers the section of its own category kind.
+  const expenseAmount = (transaction: Transaction) => -transaction.amount;
+  const referencePeriods = getCashflowByPeriod(transactions, periodType, categories)
     .filter((row) => comparePeriodsAsc(row.period, selectedPeriod) < 0)
     .slice(0, windowSize)
     .map((row) => row.period);
@@ -226,19 +273,19 @@ export function getPrivateExpenseReport(
       selectedPeriod,
       referencePeriods,
       periodType,
-      include: (transaction) => isStructuralIncome(transaction),
+      include: (transaction) => inBucket(transaction, "inkomen") && isStructuralIncomeCategory(transaction.categoryId),
       amount: (transaction) => transaction.amount,
       group: (transaction) => normalizeReportLabel(transaction.counterparty) || getCategoryName(categories, transaction.categoryId),
     }),
     buildReportSection({
       id: "incomingAdjustments",
-      title: "Andere bijschrijvingen",
+      title: "Overige inkomsten",
       transactions,
       categories,
       selectedPeriod,
       referencePeriods,
       periodType,
-      include: (transaction) => transaction.amount > 0 && transaction.kind !== "interne_overboeking" && !isStructuralIncome(transaction) && !isSavingsTransfer(transaction) && !isInvestmentTransfer(transaction),
+      include: (transaction) => inBucket(transaction, "inkomen") && !isStructuralIncomeCategory(transaction.categoryId),
       amount: (transaction) => transaction.amount,
       group: (transaction) => normalizeReportLabel(transaction.counterparty) || getCategoryName(categories, transaction.categoryId),
     }),
@@ -280,6 +327,18 @@ export function getPrivateExpenseReport(
       group: getSavingsTransferLabel,
     }),
     buildReportSection({
+      id: "investmentWithdrawals",
+      title: "Uit beleggingen",
+      transactions,
+      categories,
+      selectedPeriod,
+      referencePeriods,
+      periodType,
+      include: (transaction) => transaction.amount > 0 && isInvestmentTransfer(transaction),
+      amount: (transaction) => transaction.amount,
+      group: (transaction) => normalizeReportLabel(transaction.counterparty) || getCategoryName(categories, transaction.categoryId),
+    }),
+    buildReportSection({
       id: "fixed",
       title: "Vaste kosten",
       transactions,
@@ -287,8 +346,8 @@ export function getPrivateExpenseReport(
       selectedPeriod,
       referencePeriods,
       periodType,
-      include: (transaction) => transaction.amount < 0 && transaction.kind === "vaste_last",
-      amount: (transaction) => Math.abs(transaction.amount),
+      include: (transaction) => inBucket(transaction, "vaste_last"),
+      amount: expenseAmount,
       group: (transaction) => groupByCategoryAndSupplier(transaction, categoryById),
     }),
     buildReportSection({
@@ -299,8 +358,8 @@ export function getPrivateExpenseReport(
       selectedPeriod,
       referencePeriods,
       periodType,
-      include: (transaction) => transaction.amount < 0 && transaction.kind === "reservering" && !isSavingsTransfer(transaction) && !isInvestmentTransfer(transaction),
-      amount: (transaction) => Math.abs(transaction.amount),
+      include: (transaction) => inBucket(transaction, "reservering"),
+      amount: expenseAmount,
       group: (transaction) => groupByCategoryAndSupplier(transaction, categoryById),
     }),
     buildReportSection({
@@ -311,8 +370,8 @@ export function getPrivateExpenseReport(
       selectedPeriod,
       referencePeriods,
       periodType,
-      include: (transaction) => transaction.amount < 0 && transaction.kind === "variabele_uitgave",
-      amount: (transaction) => Math.abs(transaction.amount),
+      include: (transaction) => inBucket(transaction, "variabele_uitgave"),
+      amount: expenseAmount,
       group: (transaction) => getCategoryName(categories, transaction.categoryId),
     }),
   ];
@@ -322,7 +381,8 @@ export function getPrivateExpenseReport(
   const savings = sections.find((section) => section.id === "savings")?.total ?? 0;
   const investments = sections.find((section) => section.id === "investments")?.total ?? 0;
   const withdrawals = sections.find((section) => section.id === "withdrawals")?.total ?? 0;
-  const nonExpenseSections = new Set(["income", "incomingAdjustments", "withdrawals", "investments"]);
+  const investmentWithdrawals = sections.find((section) => section.id === "investmentWithdrawals")?.total ?? 0;
+  const nonExpenseSections = new Set(["income", "incomingAdjustments", "withdrawals", "investments", "investmentWithdrawals"]);
   const expenses = sections.filter((section) => !nonExpenseSections.has(section.id)).reduce((sum, section) => sum + section.total, 0);
   const spendableExpenses = expenses - savings;
   const referenceIncome = sections.find((section) => section.id === "income")?.referenceTotal ?? 0;
@@ -342,11 +402,14 @@ export function getPrivateExpenseReport(
       savings,
       investments,
       withdrawals,
+      investmentWithdrawals,
       expenses,
       spendableExpenses,
       net: income - expenses,
       cashNet: income + incomingAdjustments - expenses,
-      spendableNet: income + incomingAdjustments + withdrawals - spendableExpenses - savings - investments,
+      /** "Onder aan de streep": all income − all expenses, before savings and investing. */
+      result: income + incomingAdjustments - spendableExpenses,
+      spendableNet: income + incomingAdjustments + withdrawals + investmentWithdrawals - spendableExpenses - savings - investments,
       referenceIncome,
       referenceIncomingAdjustments,
       referenceSavings,
@@ -379,7 +442,8 @@ export interface PeriodCategoryGroup {
  * Maandrapport (lean): where the money went in one period. Expenses per category grouped by
  * main group (category parent), income per category with the business split, and four key
  * figures. Same scope as getPrivateExpenseReport: expenses total = spendableExpenses,
- * income total = income + other incoming, result = spendableNet.
+ * income total = income + other income, result ("Onder aan de streep") = income − expenses. Rekencontract 3.3.0: income
+ * categories and expense categories count net, so these match Inzicht and the year table.
  */
 export function getPeriodCategoryReport(
   inputTransactions: Transaction[],
@@ -389,12 +453,15 @@ export function getPeriodCategoryReport(
   options: PrivateExpenseReportOptions = {},
 ) {
   const report = getPrivateExpenseReport(inputTransactions, categories, selectedPeriod, 3, periodType, options);
+  const kinds = categoryKindLookup(categories);
   const transactions = applyBusinessIncomeSplit(inputTransactions, options.businessSalaryCap ?? DEFAULT_BUSINESS_SALARY_CAP)
-    .filter((transaction) => transaction.kind !== "interne_overboeking" && getReportPeriodKey(transaction.date, periodType) === selectedPeriod);
+    .filter((transaction) => getReportPeriodKey(transaction.date, periodType) === selectedPeriod);
   const categoryById = new Map(categories.map((category) => [category.id, category]));
-  const isExpense = (transaction: Transaction) => transaction.amount < 0
-    && (transaction.kind === "vaste_last" || transaction.kind === "variabele_uitgave" || (transaction.kind === "reservering" && !isSavingsTransfer(transaction) && !isInvestmentTransfer(transaction)));
-  const isIncome = (transaction: Transaction) => transaction.amount > 0 && !isSavingsTransfer(transaction) && !isInvestmentTransfer(transaction);
+  const isExpense = (transaction: Transaction) => {
+    const bucket = bucketOf(transaction, kinds);
+    return bucket !== undefined && bucket !== "inkomen";
+  };
+  const isIncome = (transaction: Transaction) => bucketOf(transaction, kinds) === "inkomen";
   const byCategory = (rows: Transaction[], amount: (transaction: Transaction) => number) => {
     const totals = new Map<string, PeriodCategoryRow>();
     for (const transaction of rows) {
@@ -409,7 +476,7 @@ export function getPeriodCategoryReport(
       .map((row) => ({ ...row, amount: roundMoney(row.amount), share: total > 0 ? row.amount / total : 0 }))
       .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label));
   };
-  const expenseRows = byCategory(transactions.filter(isExpense), (transaction) => Math.abs(transaction.amount));
+  const expenseRows = byCategory(transactions.filter(isExpense), (transaction) => -transaction.amount);
   const groups = new Map<string, PeriodCategoryGroup>();
   for (const row of expenseRows) {
     const category = row.categoryId ? categoryById.get(row.categoryId) : undefined;
@@ -428,9 +495,10 @@ export function getPeriodCategoryReport(
     totals: {
       income: incomeTotal,
       expenses: expenseTotal,
-      net: roundMoney(report.totals.spendableNet),
+      net: roundMoney(report.totals.result),
       saved: roundMoney(report.totals.savings - report.totals.withdrawals),
-      investments: report.totals.investments,
+      /** Net invested: to investments minus back from investments. */
+      investments: roundMoney(report.totals.investments - report.totals.investmentWithdrawals),
     },
     expenseGroups: Array.from(groups.values())
       .map((group) => ({ ...group, amount: roundMoney(group.amount) }))
@@ -439,12 +507,6 @@ export function getPeriodCategoryReport(
     incomeRows,
     incomeTotal,
   };
-}
-
-function isStructuralIncome(transaction: Transaction) {
-  if (transaction.amount <= 0 || transaction.kind !== "inkomen") return false;
-  if (isSavingsTransfer(transaction)) return false;
-  return isStructuralIncomeCategory(transaction.categoryId);
 }
 
 export function isSavingsTransfer(transaction: Pick<Transaction, "categoryId">) {
@@ -486,8 +548,9 @@ function buildReportSection(input: {
     rows.set(label, row);
   }
 
+  // Net sections (expenses after refunds) can hold a negative row; only empty rows are hidden.
   const sectionRows = Array.from(rows.values())
-    .filter((row) => row.amount > 0)
+    .filter((row) => roundMoney(row.amount) !== 0)
     .map((row) => ({
       ...row,
       amount: roundMoney(row.amount),

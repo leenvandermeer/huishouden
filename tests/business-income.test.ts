@@ -86,7 +86,7 @@ test("kwartaal en jaar zijn de som van de maanden, niet het plafond over de hele
 test("rapport-CSV gebruikt dezelfde split en het ingestelde plafond", () => {
   const csv = toReportCsv({ accounts: [], categories, transactions }, "2026-08", "month", 3, { businessSalaryCap: 6000 });
   assert.match(csv, /"Inkomen";"Onderneming";6000/);
-  assert.match(csv, /"Andere bijschrijvingen";"Onderneming extra";1000/);
+  assert.match(csv, /"Overige inkomsten";"Onderneming extra";1000/);
 });
 
 test("de split vervangt alleen de ondernemingsboekingen en houdt de som per maand gelijk", () => {

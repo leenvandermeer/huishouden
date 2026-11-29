@@ -32,7 +32,7 @@ Kolommen: `date`, `account`, `account_iban`, `counterparty`, `counter_account`, 
 
 ## Reconciliatie Vandaag
 
-De som is exact (rekencontract 3.2.0); alleen de regels `addition` en `deduction` tellen op tot `result`:
+De som is exact (rekencontract 3.3.0); alleen de regels `addition` en `deduction` tellen op tot `result`:
 
 ```text
   Inkomsten deze cyclus                         (addition)
@@ -50,6 +50,10 @@ Het saldo op de betaalrekeningen ("Op je betaalrekeningen (buffer, telt niet mee
 ## Vermogen
 
 De export bevat dezelfde samenvatting als het scherm: direct beschikbaar, gereserveerd, lange termijn, schulden en netto vermogen. Iedere rekeningregel vermeldt type, groep, saldo, peildatum, saldobron, kwaliteitsstatus, saldoverschil, laatste import en laatste transactie. Schulden worden als negatieve rekeningstand opgenomen; interne overboekingen veranderen het netto totaal niet.
+
+## Rekencontract 3.3.0
+
+Sinds 3.3.0 `# calculation_contract;3.3.0`. Kolommen blijven gelijk; de Vandaag-CSV rekent ongewijzigd. In de rapport-CSV en de jaartabel-CSV tellen inkomsten en uitgaven netto per categoriesoort (zie het rekencontract, "Inkomsten en uitgaven in de maandreeks"): retouren en tikkies verlagen de uitgave in hun eigen soort, terugstortingen verlagen het inkomen. Het rapportblok "Andere bijschrijvingen" heet nu "Overige inkomsten" en bevat alleen inkomstencategorieën buiten salaris/onderneming/uitkering plus bijschrijvingen zonder categorie. Een regel kan daardoor negatief zijn. De jaartabel-CSV heeft onder Inkomsten zo nodig een regel "Zonder categorie"; de subregels tellen exact op tot "Inkomsten". "Onder aan de streep" is in de rapport-CSV nu Inkomsten + Overige inkomsten − Gewone uitgaven (vóór sparen en beleggen); het oude bedrag na sparen en beleggen staat in de nieuwe samenvattingsregel "Na sparen en beleggen". Nieuw zijn ook de samenvattingsregel en het blok "Uit beleggingen" (positieve bedragen in `beleggen`). In de jaartabel-CSV staat onder Sparen & beleggen zo nodig "Uit beleggen".
 
 ## Rekencontract 3.2.0
 

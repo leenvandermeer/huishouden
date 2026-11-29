@@ -13,6 +13,7 @@ import {
   getReportPeriodLabel,
   getReportPeriodTypeLabel,
   isReportPeriodType,
+  reportTransactions,
   type PeriodCategoryGroup,
   type PeriodCategoryRow,
   type ReportPeriodType,
@@ -33,7 +34,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   const selectedPeriodIndex = periods.indexOf(selectedPeriod);
   const previousPeriod = selectedPeriodIndex >= 0 ? periods[selectedPeriodIndex + 1] : undefined;
   const nextPeriod = selectedPeriodIndex > 0 ? periods[selectedPeriodIndex - 1] : undefined;
-  const report = getPeriodCategoryReport(dataset.transactions, dataset.categories, selectedPeriod, periodType, { businessSalaryCap });
+  const report = getPeriodCategoryReport(reportTransactions(dataset), dataset.categories, selectedPeriod, periodType, { businessSalaryCap });
   const { totals } = report;
   const periodTypeLabel = getReportPeriodTypeLabel(periodType);
 

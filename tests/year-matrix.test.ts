@@ -5,13 +5,14 @@ import type { DashboardInsight } from "../src/modules/finance/repository";
 
 type BalanceRow = DashboardInsight["balanceSeries"][number];
 const month = (value: string, overrides: Partial<BalanceRow> = {}): BalanceRow => ({
-  month: value, totalBalance: 10000, paymentBalance: 2000, savingsBalance: 8000, income: 6000, expenses: 4000, spendableExpenses: 3500,
-  savings: 500, investments: 0, withdrawals: 0, cashNet: 2000, spendableNet: 2000, oneOffExpenses: 0, oneOffVariableExpenses: 0, oneOffIncome: 0, oneOffItems: [], ...overrides,
+  month: value, totalBalance: 10000, paymentBalance: 2000, savingsBalance: 8000, income: 6000, uncategorizedIncome: 0, expenses: 4000, spendableExpenses: 3500,
+  fixedExpenses: 1500, variableExpenses: 1800, reservationExpenses: 200,
+  savings: 500, investments: 0, withdrawals: 0, investmentWithdrawals: 0, cashNet: 2000, result: 2000, spendableNet: 2000, oneOffExpenses: 0, oneOffVariableExpenses: 0, oneOffIncome: 0, oneOffItems: [], ...overrides,
 });
 
 test("jaartabel: blokken, totaalregels, standen met eindstand en toekomstige maanden leeg", () => {
   const matrix = buildYearMatrix(
-    [month("2026-10"), month("2026-11", { spendableNet: -800, totalBalance: 9000, oneOffVariableExpenses: 3000 })],
+    [month("2026-10"), month("2026-11", { result: -800, spendableNet: -800, totalBalance: 9000, oneOffVariableExpenses: 3000 })],
     [
       { month: "2026-11", categoryId: "inkomsten-onderneming", label: "Onderneming", categoryKind: "inkomen", kind: "bijschrijving", amount: 5500 },
       { month: "2026-11", categoryId: "salaris", label: "Salaris", categoryKind: "inkomen", kind: "bijschrijving", amount: 2900 },

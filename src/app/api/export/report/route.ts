@@ -3,7 +3,7 @@ import { noStoreRedirect, noStoreResponse } from "@/lib/http/security";
 import { getCurrentUser } from "@/modules/auth/service";
 import { getBusinessSalaryCap, getFinanceDataset } from "@/modules/finance/data-source";
 import { toReportCsv } from "@/modules/finance/report-export";
-import { getAvailableReportPeriods, parseReportReferenceWindow, type ReportPeriodType } from "@/modules/finance/reporting";
+import { getAvailableReportPeriods, parseReportReferenceWindow, reportTransactions, type ReportPeriodType } from "@/modules/finance/reporting";
 
 export async function GET(request: Request) {
   const user = await getCurrentUser();
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
     return noStoreResponse("Er zijn nog geen gegevens om te exporteren.", { status: 404 });
   }
 
-  return noStoreResponse(toReportCsv(dataset, period, periodType, referenceWindow, { businessSalaryCap }), {
+  return noStoreResponse(toReportCsv({ ...dataset, transactions: reportTransactions(dataset) }, period, periodType, referenceWindow, { businessSalaryCap }), {
     headers: {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": `attachment; filename="huishouden-rapport-${period}.csv"`,

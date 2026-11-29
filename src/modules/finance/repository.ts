@@ -10,6 +10,7 @@ import { ownCounterAccountSql } from "./historical-match";
 import { RULE_APPLICATION_ORDER_SQL, ruleAmountRangeIdSuffix, ruleAmountRangeSql, validateRuleAmountRange } from "./rule-amount-range";
 import type { Account, CategorizationRule, CategorizationRuleScope, Category, FixedExpense, FixedExpenseCandidate, RecurringIncome, SavingsPot, Transaction } from "./types";
 import { estimateSeasonalFactors, estimateSpendingTempo, seasonalFactorMap, type SeasonalFactor } from "./forecast-variable-expenses";
+import { monthlyResultColumnsSql, resultBucketSql, resultTotalsColumnsSql } from "./monthly-result";
 import { FINANCIAL_CONTRACT_VERSION, NON_SPENDING_CATEGORY_IDS, STRUCTURAL_INCOME_CATEGORY_IDS, notNonSpendingCategorySql, savingsDepositCategorySql, savingsTransferCategorySql, type ForecastHorizonReason } from "./financial-contract";
 import { paymentAccountsBalance, projectCashflow, type CashflowProjection, type ProjectionSource, type SeasonalAdjustment } from "./cashflow-projection";
 import { notManuallyCategorizedSql } from "./category-protection";
@@ -115,17 +116,30 @@ export interface DashboardSummary {
     totalBalance: number;
     paymentBalance: number;
     savingsBalance: number;
+    /** Rekencontract 3.3.0: Σ amounts in income categories plus positive amounts without category. */
     income: number;
+    /** Part of income without a category. */
+    uncategorizedIncome: number;
+    /** All money out: spendableExpenses + savings + investments. */
     expenses: number;
+    /** fixedExpenses + variableExpenses + reservationExpenses; refunds lower their own kind. */
     spendableExpenses: number;
+    fixedExpenses: number;
+    variableExpenses: number;
+    reservationExpenses: number;
     savings: number;
     investments: number;
     withdrawals: number;
+    /** Positive amounts in `beleggen` (sold or returned from investments): no income, no expense. */
+    investmentWithdrawals: number;
     cashNet: number;
+    /** "Onder aan de streep": income − spendableExpenses (before savings and investing). */
+    result: number;
+    /** After savings and investing: result + withdrawals + investmentWithdrawals − savings − investments. */
     spendableNet: number;
     /** Part of spendableExpenses that is one-off (eenmalige grote posten). */
     oneOffExpenses: number;
-    /** Part of the variable expenses (kind variabele_uitgave) that is one-off. */
+    /** Part of the variable expenses (category kind variabele_uitgave) that is one-off. */
     oneOffVariableExpenses: number;
     /** Part of income that is one-off. */
     oneOffIncome: number;
@@ -638,17 +652,7 @@ export async function getAccountSummariesFromDatabase() {
     balance_difference: string;
   }>(
     `select
-       a.id as account_id,
-       coalesce(sum(t.amount) filter (
-         where t.amount > 0
-           and t.kind <> 'interne_overboeking'
-           and ${notNonSpendingCategorySql("t.category_id")}
-       ), 0)::text as income,
-       coalesce(sum(abs(t.amount)) filter (
-         where t.amount < 0
-           and t.kind <> 'interne_overboeking'
-           and ${notNonSpendingCategorySql("t.category_id")}
-       ), 0)::text as expenses,
+       a.id as account_id,${resultTotalsColumnsSql("t", "c")},
        coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
        case
          when a.balance_source = 'manual' and a.manual_balance is not null and a.balance_date is not null
@@ -668,6 +672,7 @@ export async function getAccountSummariesFromDatabase() {
        end)::text as balance_difference
      from accounts a
      left join transactions t on t.account_id = a.id
+     left join categories c on c.id = t.category_id
      where a.archived_at is null
      group by a.id`,
   );
@@ -692,6 +697,28 @@ export async function getTransactionMonthsFromDatabase() {
   return result.rows.map((row) => row.month);
 }
 
+/**
+ * The monthly series per account type. Income and expenses come from the one result
+ * definition (`monthlyResultColumnsSql`, rekencontract 3.3.0); savings, investments and
+ * withdrawals are the separate savings flows.
+ */
+function dashboardMonthlySql() {
+  return `select
+         to_char(t.booked_at, 'YYYY-MM') as month,
+         a.type,
+         sum(t.amount)::text as delta,${monthlyResultColumnsSql("t", "c")},
+         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and ${savingsDepositCategorySql("t.category_id")}), 0)::text as savings,
+         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
+         coalesce(sum(t.amount) filter (where t.amount > 0 and ${savingsTransferCategorySql("t.category_id")}), 0)::text as withdrawals,
+         coalesce(sum(t.amount) filter (where t.amount > 0 and t.category_id = 'beleggen'), 0)::text as investment_withdrawals
+       from transactions t
+       join accounts a on a.id = t.account_id
+       left join categories c on c.id = t.category_id
+       where a.archived_at is null
+       group by to_char(t.booked_at, 'YYYY-MM'), a.type
+       order by month desc`;
+}
+
 export async function getDashboardSummaryFromDatabase(selectedMonthInput?: string): Promise<DashboardSummary> {
   const [accountsResult, monthlyResult, countResult, reviewCount] = await Promise.all([
     query<AccountRow>(
@@ -704,49 +731,7 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
        where archived_at is null
        order by name`,
     ),
-    query<DashboardMonthlyRow>(
-      `select
-         to_char(t.booked_at, 'YYYY-MM') as month,
-         a.type,
-         sum(t.amount)::text as delta,
-         coalesce(sum(t.amount) filter (
-           where t.amount > 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-         ), 0)::text as income,
-         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.kind <> 'interne_overboeking'), 0)::text as expenses,
-         coalesce(sum(abs(t.amount)) filter (
-           where t.amount < 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-         ), 0)::text as spendable_expenses,
-         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and ${savingsDepositCategorySql("t.category_id")}), 0)::text as savings,
-         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
-         coalesce(sum(t.amount) filter (where t.amount > 0 and ${savingsTransferCategorySql("t.category_id")}), 0)::text as withdrawals,
-         coalesce(sum(abs(t.amount)) filter (
-           where t.amount < 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-             and coalesce(t.one_off_override, t.one_off_auto)
-         ), 0)::text as one_off_expenses,
-         coalesce(sum(abs(t.amount)) filter (
-           where t.amount < 0
-             and t.kind = 'variabele_uitgave'
-             and ${notNonSpendingCategorySql("t.category_id")}
-             and coalesce(t.one_off_override, t.one_off_auto)
-         ), 0)::text as one_off_variable_expenses,
-         coalesce(sum(t.amount) filter (
-           where t.amount > 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-             and coalesce(t.one_off_override, t.one_off_auto)
-         ), 0)::text as one_off_income
-       from transactions t
-       join accounts a on a.id = t.account_id
-       where a.archived_at is null
-       group by to_char(t.booked_at, 'YYYY-MM'), a.type
-       order by month desc`,
-    ),
+    query<DashboardMonthlyRow>(dashboardMonthlySql()),
     query<{ count: string }>("select count(*)::text as count from transactions"),
     getCategoryReviewCount(),
   ]);
@@ -765,16 +750,17 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
   const [categoryResult, cashflowForecast] = await Promise.all([
     selectedMonth
     ? query<{ category_id: string | null; category_name: string | null; amount: string }>(
-        `select t.category_id, c.name as category_name, sum(abs(t.amount))::text as amount
+        `select t.category_id, c.name as category_name, sum(-t.amount)::text as amount
          from transactions t
+         join accounts a on a.id = t.account_id
          left join categories c on c.id = t.category_id
-         where t.amount < 0
-           and t.kind <> 'interne_overboeking'
-           and ${notNonSpendingCategorySql("t.category_id")}
+         where a.archived_at is null
+           and ${resultBucketSql("t", "c")} in ('vaste_last', 'variabele_uitgave', 'reservering')
            and t.booked_at >= $1::date
            and t.booked_at < $2::date
          group by t.category_id, c.name
-         order by sum(abs(t.amount)) desc
+         having sum(-t.amount) > 0
+         order by sum(-t.amount) desc
          limit 6`,
         [`${selectedMonth}-01`, nextMonthStart(selectedMonth)],
       )
@@ -1320,49 +1306,7 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
        where archived_at is null
        order by name`,
     ),
-    query<DashboardMonthlyRow>(
-      `select
-         to_char(t.booked_at, 'YYYY-MM') as month,
-         a.type,
-         sum(t.amount)::text as delta,
-         coalesce(sum(t.amount) filter (
-           where t.amount > 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-         ), 0)::text as income,
-         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.kind <> 'interne_overboeking'), 0)::text as expenses,
-         coalesce(sum(abs(t.amount)) filter (
-           where t.amount < 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-         ), 0)::text as spendable_expenses,
-         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and ${savingsDepositCategorySql("t.category_id")}), 0)::text as savings,
-         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
-         coalesce(sum(t.amount) filter (where t.amount > 0 and ${savingsTransferCategorySql("t.category_id")}), 0)::text as withdrawals,
-         coalesce(sum(abs(t.amount)) filter (
-           where t.amount < 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-             and coalesce(t.one_off_override, t.one_off_auto)
-         ), 0)::text as one_off_expenses,
-         coalesce(sum(abs(t.amount)) filter (
-           where t.amount < 0
-             and t.kind = 'variabele_uitgave'
-             and ${notNonSpendingCategorySql("t.category_id")}
-             and coalesce(t.one_off_override, t.one_off_auto)
-         ), 0)::text as one_off_variable_expenses,
-         coalesce(sum(t.amount) filter (
-           where t.amount > 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-             and coalesce(t.one_off_override, t.one_off_auto)
-         ), 0)::text as one_off_income
-       from transactions t
-       join accounts a on a.id = t.account_id
-       where a.archived_at is null
-       group by to_char(t.booked_at, 'YYYY-MM'), a.type
-       order by month desc`,
-    ),
+    query<DashboardMonthlyRow>(dashboardMonthlySql()),
     query<DashboardCategoryInsightRow>(
       `select
          to_char(t.booked_at, 'YYYY-MM') as month,
@@ -1383,6 +1327,7 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
        left join categories c on c.id = t.category_id
        where a.archived_at is null
          and t.kind <> 'interne_overboeking'
+         and (t.internal_transfer_group is null or not ${notNonSpendingCategorySql("t.category_id")})
        group by
          to_char(t.booked_at, 'YYYY-MM'),
          t.category_id,
@@ -1409,6 +1354,7 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
        join accounts a on a.id = t.account_id
        where a.archived_at is null
          and t.kind <> 'interne_overboeking'
+         and t.internal_transfer_group is null
          and t.category_id in ('inkomsten-onderneming', 'onderneming-extra')`,
     ),
     getBusinessSalaryCapFromDatabase(),
@@ -1520,17 +1466,7 @@ export async function searchTransactionsFromDatabase(filters: TransactionSearchF
       where.values,
     ),
     query<{ income: string; expenses: string; investments: string; internal: string }>(
-      `select
-         coalesce(sum(t.amount) filter (
-           where t.amount > 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-         ), 0)::text as income,
-         coalesce(sum(abs(t.amount)) filter (
-           where t.amount < 0
-             and t.kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("t.category_id")}
-         ), 0)::text as expenses,
+      `select${resultTotalsColumnsSql("t", "c")},
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
          coalesce(sum(abs(t.amount)) filter (where t.kind = 'interne_overboeking'), 0)::text as internal
        from transactions t
@@ -1697,23 +1633,14 @@ export async function getAccountDetailFromDatabase(accountId: string): Promise<A
     ),
     query<{ transaction_count: string; income: string; expenses: string; investments: string; internal: string; savings: string; withdrawals: string }>(
       `select
-         count(*)::text as transaction_count,
-         coalesce(sum(amount) filter (
-           where amount > 0
-             and kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("category_id")}
-         ), 0)::text as income,
-         coalesce(sum(abs(amount)) filter (
-           where amount < 0
-             and kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("category_id")}
-         ), 0)::text as expenses,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and category_id = 'beleggen'), 0)::text as investments,
-         coalesce(sum(abs(amount)) filter (where kind = 'interne_overboeking'), 0)::text as internal,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and category_id = 'sparen'), 0)::text as savings,
-         coalesce(sum(amount) filter (where amount > 0 and category_id in ('sparen', 'potje-opname', 'ontsparen')), 0)::text as withdrawals
-       from transactions
-       where account_id = $1`,
+         count(*)::text as transaction_count,${resultTotalsColumnsSql("t", "c")},
+         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
+         coalesce(sum(abs(t.amount)) filter (where t.kind = 'interne_overboeking'), 0)::text as internal,
+         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'sparen'), 0)::text as savings,
+         coalesce(sum(t.amount) filter (where t.amount > 0 and t.category_id in ('sparen', 'potje-opname', 'ontsparen')), 0)::text as withdrawals
+       from transactions t
+       left join categories c on c.id = t.category_id
+       where t.account_id = $1`,
       [accountId],
     ),
     query<{ date: string; amount: string }>(
@@ -4065,16 +3992,20 @@ interface AccountRow {
   last_import_at: Date | null;
 }
 
-interface DashboardMonthlyRow {
+export interface DashboardMonthlyRow {
   month: string;
   type: Account["type"];
   delta: string;
   income: string;
-  expenses: string;
+  uncategorized_income: string;
   spendable_expenses: string;
+  fixed_expenses: string;
+  variable_expenses: string;
+  reservation_expenses: string;
   savings: string;
   investments: string;
   withdrawals: string;
+  investment_withdrawals?: string;
   one_off_expenses?: string;
   one_off_variable_expenses?: string;
   one_off_income?: string;
@@ -4321,7 +4252,7 @@ function mapCategorizationRule(row: RuleRow): CategorizationRule {
   };
 }
 
-function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: number, currentPayment: number, currentSavings: number): DashboardSummary["balanceSeries"] {
+export function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: number, currentPayment: number, currentSavings: number): DashboardSummary["balanceSeries"] {
   const byMonth = new Map<string, DashboardSummary["balanceSeries"][number] & { paymentDelta: number; savingsDelta: number }>();
   for (const row of rows) {
     const month = byMonth.get(row.month) ?? {
@@ -4330,12 +4261,18 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
       paymentBalance: 0,
       savingsBalance: 0,
       income: 0,
+      uncategorizedIncome: 0,
       expenses: 0,
       spendableExpenses: 0,
+      fixedExpenses: 0,
+      variableExpenses: 0,
+      reservationExpenses: 0,
       savings: 0,
       investments: 0,
       withdrawals: 0,
+      investmentWithdrawals: 0,
       cashNet: 0,
+      result: 0,
       spendableNet: 0,
       oneOffExpenses: 0,
       oneOffVariableExpenses: 0,
@@ -4348,21 +4285,29 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
     if (row.type === "spaarrekening") month.savingsDelta += delta;
     if (row.type === "betaalrekening") month.paymentDelta += delta;
     month.income += Number(row.income);
-    month.expenses += Number(row.expenses);
+    month.uncategorizedIncome += Number(row.uncategorized_income);
     month.spendableExpenses += Number(row.spendable_expenses);
+    month.fixedExpenses += Number(row.fixed_expenses);
+    month.variableExpenses += Number(row.variable_expenses);
+    month.reservationExpenses += Number(row.reservation_expenses);
     month.savings += Number(row.savings);
     month.investments += Number(row.investments);
+    // Everything that went out: expenses (net of refunds) plus savings deposits and investments.
+    month.expenses = month.spendableExpenses + month.savings + month.investments;
     month.withdrawals += Number(row.withdrawals);
+    month.investmentWithdrawals += Number(row.investment_withdrawals ?? 0);
     month.oneOffExpenses += Number(row.one_off_expenses ?? 0);
     month.oneOffVariableExpenses += Number(row.one_off_variable_expenses ?? 0);
     month.oneOffIncome += Number(row.one_off_income ?? 0);
     month.cashNet = month.income - month.expenses;
+    month.result = month.income - month.spendableExpenses;
     month.spendableNet = getSpendableNet({
       income: month.income,
       spendableExpenses: month.spendableExpenses,
       savings: month.savings,
       investments: month.investments,
       withdrawals: month.withdrawals,
+      investmentWithdrawals: month.investmentWithdrawals,
     });
     byMonth.set(row.month, month);
   }
@@ -4383,21 +4328,27 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
     .map(({ paymentDelta, savingsDelta, ...row }) => ({
       ...row,
       income: roundMoney(row.income),
+      uncategorizedIncome: roundMoney(row.uncategorizedIncome),
       expenses: roundMoney(row.expenses),
       spendableExpenses: roundMoney(row.spendableExpenses),
+      fixedExpenses: roundMoney(row.fixedExpenses),
+      variableExpenses: roundMoney(row.variableExpenses),
+      reservationExpenses: roundMoney(row.reservationExpenses),
       savings: roundMoney(row.savings),
       investments: roundMoney(row.investments),
       withdrawals: roundMoney(row.withdrawals),
+      investmentWithdrawals: roundMoney(row.investmentWithdrawals),
       oneOffExpenses: roundMoney(row.oneOffExpenses),
       oneOffVariableExpenses: roundMoney(row.oneOffVariableExpenses),
       oneOffIncome: roundMoney(row.oneOffIncome),
       cashNet: roundMoney(row.cashNet),
+      result: roundMoney(row.result),
       spendableNet: roundMoney(row.spendableNet),
     }));
 }
 
-function getSpendableNet(totals: { income: number; spendableExpenses: number; savings: number; investments: number; withdrawals: number }) {
-  return totals.income + totals.withdrawals - totals.spendableExpenses - totals.savings - totals.investments;
+function getSpendableNet(totals: { income: number; spendableExpenses: number; savings: number; investments: number; withdrawals: number; investmentWithdrawals: number }) {
+  return totals.income + totals.withdrawals + totals.investmentWithdrawals - totals.spendableExpenses - totals.savings - totals.investments;
 }
 
 function roundMoney(value: number) {

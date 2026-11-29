@@ -10,7 +10,7 @@ const categories: Category[] = [
 ];
 
 const forecast: DashboardCashflowForecast = {
-  calculationVersion: "3.2.0",
+  calculationVersion: "3.3.0",
   seasonalAdjustments: [],
   asOf: "2026-09-20",
   horizon: { date: "2026-10-21", reason: "minimum_days" },

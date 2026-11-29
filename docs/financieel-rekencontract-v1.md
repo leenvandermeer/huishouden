@@ -1,8 +1,61 @@
-# Financieel rekencontract 3.2.0
+# Financieel rekencontract 3.3.0
 
 Status: normatief voor Vandaag, rapportages en nieuwe resultaat-exports. Tijdzone: `Europe/Amsterdam`.
 
 Dit document beschrijft wat de financiële begrippen betekenen en hoe bedragen reproduceerbaar worden berekend. De uitvoerbare constanten en formule staan in `src/modules/finance/financial-contract.ts`; de gedeelde dagprojectie staat in `src/modules/finance/cashflow-projection.ts` (`projectCashflow`). Vandaag, Planning, Scenario, Vier antwoorden en de exports gebruiken die ene motor met dezelfde bronnen (`collectForecastSources` in de repository).
+
+## Wijzigingen in 3.3.0: inkomsten en uitgaven netto per categoriesoort
+
+Aanleiding: in productie toonde de jaartabel voor januari 2026 "Inkomsten € 11.760,69", terwijl de inkomstencategorieën samen € 10.796,16 waren. Het verschil (€ 964,53) waren retouren, tikkies en refunds in uitgavecategorieën en de bruto Vdmeer-bijschrijvingen zonder aftrek van terugstortingen. Tot en met 3.2.0 was inkomen "alle positieve bedragen" en uitgaven "alle negatieve bedragen", beide bruto. Daardoor waren Inkomsten en Totaal uitgaven allebei te hoog; Onder aan de streep klopte wel.
+
+### Inkomsten en uitgaven in de maandreeks
+
+Eén definitie (`src/modules/finance/monthly-result.ts`: `resultBucket` in TypeScript, `resultBucketSql`/`monthlyResultColumnsSql` in SQL) voor Vandaag-signalen, Vier antwoorden, Trends, de jaartabel, het Maandrapport, de rapport-CSV, de transactielijst en de rekeningpagina's. Elke transactie valt in precies één bak of telt niet mee:
+
+| Transactie | Bak |
+| --- | --- |
+| Soort `interne_overboeking` of met `internal_transfer_group` | telt niet mee |
+| Categorie sparen, banksparen, potje-opname, ontsparen, beleggen (`NON_SPENDING_CATEGORY_IDS`) | telt niet mee (aparte spaar-/vermogensstroom) |
+| Categorie van soort `inkomen` (positief én negatief) | inkomen |
+| Zonder categorie, bedrag > 0 | inkomen ("Zonder categorie") |
+| Categorie van soort `vaste_last` | vaste lasten |
+| Categorie van soort `reservering` | reserveringen |
+| Categorie van soort `variabele_uitgave` (of een andere soort) | variabele uitgaven |
+| Zonder categorie, bedrag < 0 | variabele uitgaven |
+
+```text
+Inkomsten            = Σ bedrag in de bak inkomen
+Uitgaven per soort   = −Σ bedrag in de bak van die soort
+Totaal uitgaven      = vaste lasten + variabele uitgaven + reserveringen
+Onder aan de streep  = Inkomsten − Totaal uitgaven                       (result)
+Na sparen/beleggen   = Onder aan de streep − naar sparen + uit sparen/buffer
+                       − beleggen + uit beleggen                         (spendableNet)
+Eenmalig             = hetzelfde, beperkt tot posten met coalesce(one_off_override, one_off_auto)
+```
+
+- De categoriesoort beslist, niet de soort op de transactie.
+- Een retour, tikkie of refund (bedrag > 0) in een uitgavecategorie is geen inkomen. Hij verlaagt de uitgave in de soort van zijn categorie. Een uitgave kan in een maand daardoor negatief zijn.
+- Een terugstorting (bedrag < 0) in een inkomstencategorie is geen uitgave. Hij verlaagt het inkomen. Voor de onderneming verrekent de maandsplitsing (Onderneming-uitkering) dat al met de uitkering van die maand.
+- Inkomsten − Totaal uitgaven is de som van alle meetellende bedragen, dus precies wat de bruto-definitie ook als verschil gaf (Inkomsten en Totaal uitgaven worden met hetzelfde bedrag lager).
+- "Onder aan de streep" is in de jaartabel, het Maandrapport, de rapport-CSV en de Inzicht-grafiek nu Inkomsten − Totaal uitgaven (`result`), vóór sparen en beleggen. Tot en met 3.2.0 toonde de jaartabel en het Maandrapport daar het resultaat ná sparen en beleggen (`spendableNet`). Dat bedrag staat nu in de rapport-CSV als "Na sparen en beleggen" en blijft de basis van "Over/Tekort" op Inzicht en van Vier antwoorden.
+- Beleggen is symmetrisch met sparen: positieve bedragen in `beleggen` (verkoop of retour uit beleggingen) heten "Uit beleggen" (`investmentWithdrawals`). Ze zijn geen inkomen en geen uitgave, en tellen mee in `spendableNet`. Tot en met 3.2.0 vielen ze uit alle totalen weg; `spendableNet` is daardoor alleen in maanden met zo'n post hoger dan in 3.2.0. Het Maandrapport toont bij Gespaard het netto belegde bedrag (beleggen − uit beleggen).
+- Nieuw ten opzichte van 3.2.0 is ook dat een transactie met een `internal_transfer_group` die geen spaar- of beleggingsbeweging is, niet meer meetelt (in de data van 29-11-2026 kwam dat niet voor).
+- Jaartabel: de subregels onder Inkomsten (per inkomstencategorie, netto, met Onderneming en Onderneming extra uit de maandsplitsing, plus "Zonder categorie" als die niet nul is) tellen per maand exact op tot Inkomsten. Vaste lasten, Variabele uitgaven en Reserveringen komen uit dezelfde maandreeks en tellen exact op tot Totaal uitgaven (`checkYearMatrix`).
+- Maandrapport: "Inkomsten", "Uitgaven" en "Onder aan de streep" zijn voor dezelfde maand gelijk aan de jaartabel. Het rapport rekent alleen met transacties van actieve (niet gearchiveerde) rekeningen, net als Inzicht. In de rapport-CSV heet "Andere bijschrijvingen" nu "Overige inkomsten".
+- Niet gewijzigd: Veilig te besteden, de horizon en het uitgaventempo. Het tempo gebruikt nog steeds de negatieve bedragen (bruto) per categorie.
+- Controle: `npm run reports:reconcile` (alleen-lezen) rekent per maand van het lopende jaar met losse SQL op `transactions` en `categories` en vergelijkt dat met Inzicht, de jaartabel en het Maandrapport. Een verschil groter dan €0,01 laat het commando falen. Informatief (geen fout) toont het per maand ook: Δ saldo betaalrekeningen = Onder aan de streep − netto naar sparen/beleggen + overige (interne overboekingen tussen eigen rekeningen, inkomsten of uitgaven op spaarrekeningen en dergelijke).
+
+Voorbeeld (testgeval): salaris 2.900, Vdmeer +7.000 en −1.000 terug, tikkie +40 in horeca, horeca −200, retour +50 in kleding, kleding −150.
+
+```text
+                    3.2.0 (bruto)          3.3.0 (netto)
+Inkomsten           2.900 + 7.000 + 40     2.900 + 6.000 = 8.900
+                    + 50 = 9.990
+Variabele uitgaven  200 + 150 = 350        (200 − 40) + (150 − 50) = 260
+Totaal uitgaven     1.000 + 350 = 1.350    260
+                    (terugstorting als uitgave)
+Inkomsten − uitgaven 8.640                 8.640
+```
 
 ## Wijzigingen in 3.2.0: seizoensfactor op het uitgaventempo
 
@@ -148,7 +201,7 @@ Versie 2.0.0 toonde hier "€ 1.483,74 tot inkomen op 30-11": alleen de lasten t
 | Laagste punt | Laagste verwachte saldo binnen de horizon, vóór de inkomsten van die dag. |
 | Veilig te besteden | Laagste punt min onzekerheidsbuffer. Negatief = tekort. |
 | Laagste saldo binnen N dagen (Planning) | Laagste Bpre binnen 30/60/90 dagen; informatief naast Veilig te besteden. |
-| Binnengekomen | Feitelijke positieve kasstroom in een gekozen historische periode, exclusief interne overboekingen en opname uit sparen/beleggen. |
+| Binnengekomen / Inkomsten (historisch) | Sinds 3.3.0: Σ bedragen in inkomstencategorieën (terugstortingen verlagen het) plus bijschrijvingen zonder categorie, exclusief interne overboekingen en sparen/beleggen. Retouren en tikkies in uitgavecategorieën verlagen de uitgaven en zijn geen inkomen. |
 | Structurele inkomstenbron | Herhaald of handmatig gepland inkomen dat voor een toekomstige horizon mag worden gebruikt. Een eenmalige bijschrijving wordt nooit een inkomstenbron. |
 
 ## Eenmalige grote posten
@@ -368,7 +421,7 @@ De hoofdformule voor veilig te besteden blijft gelijk. De betekenis van de invoe
 
 ## Exportcontract
 
-- Financiële resultaat-CSV’s vermelden `Rekencontract;3.0.0` (`# calculation_contract`). De Vandaag-CSV bevat de optelbrug tot het laagste punt (`balance`, `addition`, `deduction`, `low_point`, `result`, `per_day`); de bedragen tellen exact op tot het resultaat. Het CSV-productcontract blijft 1.1 (kolommen ongewijzigd).
+- Financiële resultaat-CSV’s vermelden de actuele contractversie (`Rekencontract;3.3.0`, `# calculation_contract`). De Vandaag-CSV bevat de optelbrug tot het laagste punt (`balance`, `addition`, `deduction`, `low_point`, `result`, `per_day`); de bedragen tellen exact op tot het resultaat. Het CSV-productcontract blijft 1.1 (kolommen ongewijzigd).
 - De volledige JSON-back-up en transactie-CSV vermelden dezelfde contractversie als metadata, los van de back-up-schemaversie.
 - De back-up-schemaversie beschrijft herstelcompatibiliteit; de rekencontractversie beschrijft de betekenis van financiële uitkomsten.
 - Een betekeniswijziging vereist een nieuwe contractversie en bijgewerkte voorbeelden en tests.

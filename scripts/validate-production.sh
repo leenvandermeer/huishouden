@@ -154,12 +154,12 @@ if [[ "${CAN_EXPORT}" == "true" ]]; then
       echo "nok ${export_path} mist CSV-productcontract 1.1"
       exit 1
     fi
-    if [[ "${export_path}" == "/api/export/today" ]] && ! grep -q '"# calculation_contract";"3.2.0"' "${CSV_BODY}"; then
-      echo "nok ${export_path} mist rekencontract 3.2.0"
+    if [[ "${export_path}" == "/api/export/today" ]] && ! grep -q '"# calculation_contract";"3.3.0"' "${CSV_BODY}"; then
+      echo "nok ${export_path} mist rekencontract 3.3.0"
       exit 1
     fi
   done
-  echo "ok  contextuele CSV-exports: productcontract 1.1, rekencontract 3.2.0"
+  echo "ok  contextuele CSV-exports: productcontract 1.1, rekencontract 3.3.0"
 else
   for export_path in \
     '/api/export/report?periodType=month' \
@@ -172,6 +172,28 @@ else
     check_status "${export_path} readonly-beveiliging" "403" "${csv_status}"
   done
   echo "ok  readonly-account kan geen CSV exporteren"
+fi
+
+# Rapportreconciliatie (rekencontract 3.3.0): alleen-lezen, via de operations-container, net als
+# de migraties in deploy.sh. Inzicht, jaartabel en Maandrapport moeten per maand van dit jaar tot op
+# de cent aansluiten op losse SQL. Alleen anonieme tellingen in de uitvoer, geen bedragen.
+# VALIDATION_RECONCILE=off slaat de stap over; =on maakt hem verplicht.
+RECONCILE_MODE="${VALIDATION_RECONCILE:-auto}"
+if [[ "${RECONCILE_MODE}" != "off" ]]; then
+  COMPOSE=(docker compose --env-file "${ENV_FILE}" -f "${ROOT_DIR}/docker-compose.yml" --profile operations)
+  if command -v docker >/dev/null 2>&1 && "${COMPOSE[@]}" config --services 2>/dev/null | grep -qx operations; then
+    if "${COMPOSE[@]}" run --rm operations npm run -s reports:reconcile -- --summary; then
+      echo "ok  rapportreconciliatie: Inzicht, jaartabel en Maandrapport sluiten aan"
+    else
+      echo "nok rapportreconciliatie: verschil groter dan EUR 0,01 (draai npm run reports:reconcile voor de tabel)"
+      exit 1
+    fi
+  elif [[ "${RECONCILE_MODE}" == "on" ]]; then
+    echo "nok rapportreconciliatie: geen operations-container beschikbaar"
+    exit 1
+  else
+    echo "--  rapportreconciliatie overgeslagen (geen Docker hier); op de server: docker compose --env-file infra/.env.prod --profile operations run --rm operations npm run reports:reconcile -- --summary"
+  fi
 fi
 
 echo "Productievalidatie klaar voor ${APP_URL}"

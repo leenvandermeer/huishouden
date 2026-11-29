@@ -72,6 +72,7 @@ npm run user:set-password -- gebruiker@example.nl
 | `npm test` | Geautomatiseerde tests |
 | `npm run build` | Productiebuild |
 | `npm run forecast:audit` | Alleen-lezen forecastcontrole op de geconfigureerde database, inclusief scherm/CSV-reconciliatie |
+| `npm run reports:reconcile` | Alleen-lezen rapportcontrole (rekencontract 3.3.0): per maand van dit jaar losse SQL op transacties en categorieën tegen Inzicht, jaartabel en Maandrapport; faalt bij een verschil groter dan € 0,01. `-- --summary` toont alleen anonieme tellingen, `-- --year 2025` een ander jaar. `npm run prod:validate` draait de samenvatting op de server via de operations-container (`VALIDATION_RECONCILE=off` slaat over, `=on` maakt verplicht). |
 | `npm run release:check` | Alle bovenstaande controles, migraties en deploy-/rollbackguards, inclusief de controle dat `deploy.sh` vóór de migraties een database-back-up maakt |
 
 UX-controles gebruiken zelf ingestelde `UX_TEST_EMAIL`, `UX_TEST_PASSWORD` en `UX_TEST_ACCOUNT_ID`; er is geen vast testaccount. Voer tests die gegevens wijzigen uit in een eigen testomgeving.

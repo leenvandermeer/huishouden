@@ -46,7 +46,7 @@ export function InzichtClient({ insight, fixedExpenses, year, safeToSpend, lowes
   const selectedCategories = useMemo(() => getExpenseCategoryRows(insight.categorySeries, selectedRow?.month), [insight.categorySeries, selectedRow?.month]);
   const categoryBenchmark = useMemo(() => getExpenseCategoryBenchmark(insight.categorySeries, selectedRow?.month), [insight.categorySeries, selectedRow?.month]);
   const monthLabel = selectedRow ? formatMonthLabel(selectedRow.month) : "Geen maand";
-  const netAfterNormalExpenses = selectedRow ? selectedRow.income + selectedRow.withdrawals - selectedRow.spendableExpenses : 0;
+  const netAfterNormalExpenses = selectedRow ? selectedRow.income + selectedRow.withdrawals + selectedRow.investmentWithdrawals - selectedRow.spendableExpenses : 0;
   const yearMatrix = useMemo(() => buildYearMatrix(insight.balanceSeries, insight.categorySeries, year), [insight.balanceSeries, insight.categorySeries, year]);
   const fixedMonthlyTotal = fixedExpenses.reduce((sum, expense) => sum + monthlyFixedAmount(expense), 0);
   const decisionInsights = useMemo(() => buildDecisionInsights({ rows: insight.balanceSeries, selectedMonth: selectedRow?.month, safeToSpend, lowestBalance, fixedMonthlyTotal }), [insight.balanceSeries, selectedRow?.month, safeToSpend, lowestBalance, fixedMonthlyTotal]);
@@ -233,7 +233,7 @@ function BalanceAndResultChart({ rows, selectedMonth, onSelect }: { rows: Balanc
         {
           name: "Onder aan de streep",
           type: "bar",
-          data: rows.map((row) => row.spendableNet),
+          data: rows.map((row) => row.result),
           barMaxWidth: 18,
           itemStyle: { borderRadius: 0, opacity: 0.55, color: (params) => (Number(params.value) >= 0 ? theme.success : theme.error) },
         },
@@ -262,6 +262,7 @@ function CashflowWaterfall({ row }: { row: BalanceRow }) {
   const items = [
     { label: "Inkomen", value: row.income, color: chartVar(2) },
     { label: "Uit sparen", value: row.withdrawals, color: chartVar(2) },
+    ...(row.investmentWithdrawals ? [{ label: "Uit beleggen", value: row.investmentWithdrawals, color: chartVar(2) }] : []),
     { label: "Uitgaven", value: -row.spendableExpenses, color: chartVar(3) },
     { label: "Sparen", value: -row.savings, color: chartVar(4) },
     { label: "Beleggen", value: -row.investments, color: chartVar(4) },
@@ -333,7 +334,7 @@ function CashflowWaterfall({ row }: { row: BalanceRow }) {
 }
 
 function MonthPressureGauge({ row }: { row: BalanceRow }) {
-  const inflow = row.income + row.withdrawals;
+  const inflow = row.income + row.withdrawals + row.investmentWithdrawals;
   const committed = row.spendableExpenses + row.savings + row.investments;
   const pressure = inflow > 0 ? committed / inflow : 0;
   const capped = Math.min(Math.max(pressure, 0), 1);

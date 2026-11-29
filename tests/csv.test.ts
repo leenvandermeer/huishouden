@@ -61,7 +61,7 @@ test("gefilterde transactie-export bewaart filters, sortering en bronvelden", ()
 
 test("Vandaag-CSV reconcileert exact met veilig te besteden; het saldo is alleen informatie", () => {
   const forecast: DashboardCashflowForecast = {
-    calculationVersion: "3.2.0",
+    calculationVersion: "3.3.0",
     seasonalAdjustments: [],
     asOf: "2026-09-21",
     horizon: { date: "2026-10-24", reason: "income_cycle" },
@@ -93,7 +93,7 @@ test("Vandaag-CSV reconcileert exact met veilig te besteden; het saldo is alleen
   assert.match(csv, /"Over van je inkomen";611,91/);
   assert.match(csv, /"Beperkt door laagste saldo op 2026-09-27";-215,26/);
   assert.match(csv, /"info";"2026-09-21";"Op je betaalrekeningen \(buffer, telt niet mee\)";684,74/);
-  assert.match(csv, /"# calculation_contract";"3\.2\.0"/);
+  assert.match(csv, /"# calculation_contract";"3\.3\.0"/);
   // Only addition and deduction rows add up to the result; the balance is not one of them.
   const amount = (line: string) => Number(line.split(";")[3].replaceAll('"', "").replace(",", "."));
   const lines = csv.split(/\r?\n/);

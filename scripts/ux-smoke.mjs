@@ -96,7 +96,7 @@ try {
   const filteredExport = await macbook.context.request.get(`${baseUrl}/api/export/transactions?categoryId=geen&sortBy=amount&sortDirection=asc`);
   if (filteredExport.status() !== 200 || !(await filteredExport.text()).includes('"# csv_product_version";"1.1"')) throw new Error("Gefilterde transactie-CSV voldoet niet aan productcontract 1.1");
   const todayExport = await macbook.context.request.get(`${baseUrl}/api/export/today`);
-  if (todayExport.status() !== 200 || !(await todayExport.text()).includes('"# calculation_contract";"3.2.0"')) throw new Error("Vandaag-CSV ontbreekt of volgt rekencontract 3.2.0 niet");
+  if (todayExport.status() !== 200 || !(await todayExport.text()).includes('"# calculation_contract";"3.3.0"')) throw new Error("Vandaag-CSV ontbreekt of volgt rekencontract 3.3.0 niet");
   const forwardExport = await macbook.context.request.get(`${baseUrl}/api/export/forward`);
   if (forwardExport.status() !== 200 || !(await forwardExport.text()).includes('"frequency"')) throw new Error("Vooruit-CSV ontbreekt of mist frequentie");
   await macbook.page.goto(`${baseUrl}/vermogen`, { waitUntil: "domcontentloaded" });

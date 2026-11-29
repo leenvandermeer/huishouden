@@ -1,5 +1,6 @@
 import { query } from "@/server/db/pool";
 import { notNonSpendingCategorySql, savingsDepositCategorySql } from "./financial-contract";
+import { resultTotalsColumnsSql } from "./monthly-result";
 
 export interface FinancialHealthData {
   score: number;
@@ -40,29 +41,19 @@ export async function getFinancialHealthData(userId: string): Promise<FinancialH
        from accounts where archived_at is null`,
     ),
     query<{ income: string; expenses: string; savings: string; investments: string }>(
-      `select
-         coalesce(sum(amount) filter (
-           where amount > 0
-             and kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("category_id")}
-         ), 0)::text as income,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and kind <> 'interne_overboeking' and ${notNonSpendingCategorySql("category_id")}), 0)::text as expenses,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and ${savingsDepositCategorySql("category_id")}), 0)::text as savings,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and category_id = 'beleggen'), 0)::text as investments
-       from transactions
-       where to_char(booked_at, 'YYYY-MM') = $1`,
+      `select${resultTotalsColumnsSql("t", "c")},
+         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and ${savingsDepositCategorySql("t.category_id")}), 0)::text as savings,
+         coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments
+       from transactions t
+       left join categories c on c.id = t.category_id
+       where to_char(t.booked_at, 'YYYY-MM') = $1`,
       [currentMonth],
     ),
     query<{ income: string; expenses: string }>(
-      `select
-         coalesce(sum(amount) filter (
-           where amount > 0
-             and kind <> 'interne_overboeking'
-             and ${notNonSpendingCategorySql("category_id")}
-         ), 0)::text as income,
-         coalesce(sum(abs(amount)) filter (where amount < 0 and kind <> 'interne_overboeking' and ${notNonSpendingCategorySql("category_id")}), 0)::text as expenses
-       from transactions
-       where to_char(booked_at, 'YYYY-MM') = $1`,
+      `select${resultTotalsColumnsSql("t", "c")}
+       from transactions t
+       left join categories c on c.id = t.category_id
+       where to_char(t.booked_at, 'YYYY-MM') = $1`,
       [prevMonth],
     ),
     query<{ avg_daily: string }>(

@@ -19,10 +19,12 @@ export function toReportCsv(dataset: FinanceDataset, period: string, periodType:
     ["Samenvatting", "Inkomsten", report.totals.income, null, null, null],
     ["Samenvatting", "Overige inkomsten", report.totals.incomingAdjustments, null, null, null],
     ["Samenvatting", "Gewone uitgaven", report.totals.spendableExpenses, null, null, null],
+    ["Samenvatting", "Onder aan de streep", report.totals.result, null, null, null],
     ["Samenvatting", "Naar sparen", report.totals.savings, null, null, null],
     ["Samenvatting", "Uit sparen/buffer", report.totals.withdrawals, null, null, null],
     ["Samenvatting", "Beleggen", report.totals.investments, null, null, null],
-    ["Samenvatting", "Onder aan de streep", report.totals.spendableNet, null, null, null],
+    ["Samenvatting", "Uit beleggingen", report.totals.investmentWithdrawals, null, null, null],
+    ["Samenvatting", "Na sparen en beleggen", report.totals.spendableNet, null, null, null],
     ...report.sections.flatMap((section) =>
       section.rows.map((row) => [section.title, row.label, row.amount, row.referenceAmount, row.delta, row.count]),
     ),
