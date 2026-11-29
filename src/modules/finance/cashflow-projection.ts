@@ -10,11 +10,12 @@ import {
   type SafeToSpendLimit,
 } from "./financial-contract";
 import type { ForecastConfidence, ForecastEvidenceStatus } from "./forecast-evidence";
+import { seasonalFactorLabel } from "./forecast-variable-expenses";
 import { recurringOccurrence } from "./recurrence";
 import type { Frequency } from "./types";
 
 /**
- * One shared cash-flow engine (financieel rekencontract v3.1) for Vandaag,
+ * One shared cash-flow engine (financieel rekencontract v3.2) for Vandaag,
  * Planning, Scenario and exports. Pure: all data comes in through the input.
  */
 
@@ -36,7 +37,11 @@ export interface ProjectionSource {
   status: ForecastEvidenceStatus;
   confidence: ForecastConfidence;
   accountLabel: string;
+  /** Account the source is paid from or into, when known (copied to a "Deze keer ander bedrag" one-off). */
+  accountId?: string;
   sourceHref: string;
+  /** Where to check a doubtful source (e.g. the fixed expense on /vaste-lasten). */
+  checkHref?: string;
   evidenceCount?: number;
   /** The occurrence on the peildatum is already booked and therefore part of the opening balance. */
   bookedToday?: boolean;
@@ -69,6 +74,11 @@ export interface CashflowProjectionInput {
   openingBalance: number;
   /** Ordinary daily spending r: median of the monthly variable totals / average month length. */
   dailyVariableRate: number;
+  /**
+   * Seasonal factor per month (`YYYY-MM` → factor, rekencontract 3.2). Each projected day
+   * uses r × the factor of its month; months that are missing use 1.
+   */
+  seasonalFactors?: Record<string, number>;
   sources: ProjectionSource[];
   skippedEventKeys?: Set<string>;
   limitedSpendingHistory?: boolean;
@@ -84,7 +94,10 @@ export interface CashflowProjection {
   horizonDays: number;
   through: string;
   openingBalance: number;
+  /** Ordinary tempo r, before the seasonal factor. */
   dailyVariableRate: number;
+  /** Months in the projected days (after the peildatum) with a seasonal factor ≠ 1. */
+  seasonalAdjustments: SeasonalAdjustment[];
   events: ProjectedEvent[];
   days: ProjectedDay[];
   lowPoint: { date: string; balance: number };
@@ -100,9 +113,38 @@ export interface CashflowProjection {
   dailyAmount?: number;
 }
 
+export interface SeasonalAdjustment {
+  /** YYYY-MM */
+  month: string;
+  factor: number;
+  /** Ordinary tempo × factor for a day in this month. */
+  dailyRate: number;
+  /** Whether the month falls (partly) inside the cycle [asOf, H) and so affects the bridge. */
+  inCycle: boolean;
+  /** e.g. "December: +27% t.o.v. normaal (vorig jaar)" */
+  label: string;
+}
+
+/** Seasonal factor for a date; 1 when none is known or the value is invalid. */
+export function seasonalFactorFor(factors: Record<string, number> | undefined, date: string) {
+  const factor = factors?.[date.slice(0, 7)];
+  return factor != null && Number.isFinite(factor) && factor > 0 ? factor : 1;
+}
+
+/** Ordinary spending on one projected day in cents: round(r × seasonal factor). */
+export function dailyVariableCents(rateCents: number, factors: Record<string, number> | undefined, date: string) {
+  return Math.round(rateCents * seasonalFactorFor(factors, date));
+}
+
+/** Ordinary daily spending r as cents, never negative. */
+export function variableRateCents(rate: number) {
+  return Math.max(Math.round((Number.isFinite(rate) ? rate : 0) * 100), 0);
+}
+
 export function projectCashflow(input: CashflowProjectionInput): CashflowProjection {
   const asOf = input.asOf;
-  const rateCents = Math.max(Math.round((Number.isFinite(input.dailyVariableRate) ? input.dailyVariableRate : 0) * 100), 0);
+  const rateCents = variableRateCents(input.dailyVariableRate);
+  const factors = input.seasonalFactors;
   const anchor = findAnchorIncome(input.sources, asOf, input.skippedEventKeys);
   const horizon = resolveForecastHorizon(asOf, anchor?.second);
   const through = input.through && input.through > horizon.date ? input.through : horizon.date;
@@ -121,7 +163,7 @@ export function projectCashflow(input: CashflowProjectionInput): CashflowProject
   const events: ProjectedEvent[] = [];
   const days: ProjectedDay[] = [];
   for (let date = asOf; date <= through; date = addDays(date, 1)) {
-    if (date > asOf) balance -= rateCents;
+    if (date > asOf) balance -= dailyVariableCents(rateCents, factors, date);
     const dayEvents = byDate.get(date) ?? [];
     for (const event of dayEvents.filter((item) => item.direction === "expense")) {
       balance -= toCents(event.amount);
@@ -148,7 +190,15 @@ export function projectCashflow(input: CashflowProjectionInput): CashflowProject
   const reservationCents = sumCents(inCycle.filter((event) => event.direction === "expense" && event.sourceType === "reservation"));
   const horizonDays = Math.max(daysBetween(asOf, horizon.date), 1);
   const tempoDays = daysBetween(asOf, cycleEnd);
-  const variableCents = rateCents * tempoDays;
+  let variableCents = 0;
+  for (let date = addDays(asOf, 1); date <= cycleEnd; date = addDays(date, 1)) variableCents += dailyVariableCents(rateCents, factors, date);
+  const seasonalAdjustments: SeasonalAdjustment[] = [];
+  for (let date = addDays(asOf, 1); date <= through; date = addDays(date, 1)) {
+    const factor = seasonalFactorFor(factors, date);
+    const month = date.slice(0, 7);
+    if (factor === 1 || seasonalAdjustments.some((item) => item.month === month)) continue;
+    seasonalAdjustments.push({ month, factor, dailyRate: fromCents(dailyVariableCents(rateCents, factors, date)), inCycle: date <= cycleEnd, label: seasonalFactorLabel(month, factor) });
+  }
 
   const incomesInCycle = inCycle.filter((event) => event.direction === "income" && event.sourceType === "income");
   const uncertaintyMargin = calculateForecastUncertaintyMargin({
@@ -179,6 +229,7 @@ export function projectCashflow(input: CashflowProjectionInput): CashflowProject
     through,
     openingBalance: fromCents(toCents(input.openingBalance)),
     dailyVariableRate: fromCents(rateCents),
+    seasonalAdjustments,
     events,
     days,
     lowPoint: { date: low.date, balance: low.beforeIncome },

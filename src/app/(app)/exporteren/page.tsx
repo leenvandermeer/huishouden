@@ -1,7 +1,10 @@
-import { Download, FileJson, RotateCcw, Table } from "lucide-react";
-import { Button, ButtonLink, FieldHint, FieldLabel, Input, PageHeader, StatusBadge, type StatItem } from "@/components/ui";
+import type { ReactNode } from "react";
+import { CalendarClock, Download, FileJson, RotateCcw, Scale, Table } from "lucide-react";
+import { AuditLogTable } from "@/components/finance/audit-log-table";
+import { Button, ButtonLink, FieldHint, FieldLabel, Input, PageHeader, Select, StatusBadge, type StatItem } from "@/components/ui";
 import { requireUser } from "@/modules/auth/service";
 import { getExportSnapshot } from "@/modules/finance/export";
+import { getAuditLog } from "@/modules/finance/repository";
 import { getBackupReadiness } from "@/modules/finance/backup-readiness";
 import { RESTORE_SECTIONS } from "@/modules/finance/restore";
 import { formatDate } from "@/lib/format";
@@ -18,17 +21,9 @@ export default async function ExportPage({ searchParams }: { searchParams?: Prom
   const restoreRemove = typeof params.remove === "string" ? params.remove : undefined;
   const restoredSections = typeof params.sections === "string" ? params.sections : undefined;
   if (user.role === "readonly") {
-    return (
-      <>
-        <PageHeader eyebrow="Bewaren" title="Back-up downloaden" description="Alleen een eigenaar of beheerder kan dit doen." />
-        <section className="border border-border bg-[var(--color-panel-strong)] p-5 md:p-6">
-          <StatusBadge tone="warning">Alleen-lezen</StatusBadge>
-          <p className="mt-3 text-sm text-[var(--color-text-muted)]">Vraag een eigenaar of beheerder om een JSON back-up of CSV export te maken.</p>
-        </section>
-      </>
-    );
+    return <PageHeader title="Back-up en herstel" description="Alleen een eigenaar of beheerder kan back-ups en exports maken." />;
   }
-  const [snapshot, readiness] = await Promise.all([getExportSnapshot("json"), getBackupReadiness()]);
+  const [snapshot, readiness, auditEntries] = await Promise.all([getExportSnapshot("json"), getBackupReadiness(), getAuditLog(150)]);
   const rows = Object.entries(snapshot.manifest.tables);
   const canRestore = user.role === "owner";
   const totalRows = rows.reduce((sum, [, info]) => sum + info.rows, 0);
@@ -36,19 +31,8 @@ export default async function ExportPage({ searchParams }: { searchParams?: Prom
   return (
     <>
       <PageHeader
-        eyebrow="Bewaren"
-        title="Back-up downloaden"
-        description="Bewaar een volledige kopie of download alleen je transacties."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <ButtonLink href="/api/export?format=json" variant="primary">
-              <FileJson aria-hidden="true" size={14} /> JSON back-up
-            </ButtonLink>
-            <ButtonLink href="/api/export?format=csv" variant="secondary">
-              <Table aria-hidden="true" size={14} /> CSV transacties
-            </ButtonLink>
-          </div>
-        }
+        title="Back-up en herstel"
+        description="Bewaar een kopie van je gegevens, zet een back-up terug of bekijk wat er is gewijzigd."
         stats={[
           backupStat("Laatste back-up", readiness.lastBackupAt ? formatDate(readiness.lastBackupAt) : "Nog niet gemaakt", readiness.backupStatus),
           backupStat("Laatste dry-run", readiness.lastDryRunAt ? formatDate(readiness.lastDryRunAt) : "Nog niet getest", readiness.rehearsalStatus),
@@ -57,14 +41,20 @@ export default async function ExportPage({ searchParams }: { searchParams?: Prom
         ]}
       />
 
-      <section className="mb-12 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <section className="min-w-0">
-          <div className="section-head">
-            <h2>Manifest</h2>
-            <p>Aantallen per tabel in een volledige back-up.</p>
-          </div>
-          <div className="table-responsive">
-            <table className="w-full min-w-[32rem] border-collapse border-t border-[var(--color-text)] text-left text-sm">
+      <section id="downloads" className="mb-12 scroll-mt-24" aria-labelledby="downloads-title">
+        <div className="section-head">
+          <h2 id="downloads-title">Downloaden</h2>
+        </div>
+        <div className="border-t border-[var(--color-text)]">
+          <DownloadRow href="/api/export?format=json" icon={<FileJson aria-hidden="true" size={16} />} title="Volledige back-up" meta={`JSON · ${totalRows.toLocaleString("nl-NL")} rijen`} primary />
+          <DownloadRow href="/api/export?format=csv" icon={<Table aria-hidden="true" size={16} />} title="Transacties" meta="CSV" />
+          <DownloadRow href="/api/export/forward" icon={<CalendarClock aria-hidden="true" size={16} />} title="Planning" meta="CSV" />
+          <DownloadRow href="/api/export/wealth" icon={<Scale aria-hidden="true" size={16} />} title="Vermogen" meta="CSV" />
+        </div>
+        <details className="group mt-4 border-b border-border">
+          <summary className={SUMMARY}>Wat zit er in de back-up? <span className={CARD_LABEL}>{rows.length} tabellen</span></summary>
+          <div className="table-responsive pb-4">
+            <table className="w-full min-w-[32rem] border-collapse text-left text-sm">
               <thead className="border-b border-border text-[0.6rem] uppercase tracking-[0.2em] text-[var(--color-text-muted)]">
                 <tr>
                   <th className="px-1 py-3 font-normal">Tabel</th>
@@ -81,28 +71,12 @@ export default async function ExportPage({ searchParams }: { searchParams?: Prom
               </tbody>
             </table>
           </div>
-        </section>
-
-        <aside className="self-start border border-border bg-[var(--color-panel-strong)] p-5 md:p-6">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className={CARD_LABEL}>Wat zit erin?</h2>
-            <StatusBadge tone="success">Manifest v1</StatusBadge>
-          </div>
-          <ul className="mt-4 space-y-2 border-t border-border pt-4 text-sm leading-6 text-[var(--color-text-muted)]">
-            <li>Rekeningen, categorieen, transacties, spaarrekeningmutaties en vaste lasten.</li>
-            <li>Importhistorie, categorisatieregels en auditlog.</li>
-            <li>Exportdatum, schema-versie en aantallen per tabel.</li>
-          </ul>
-          <ButtonLink href="/api/export?format=json" variant="primary" className="mt-5 w-full">
-            <Download aria-hidden="true" size={14} /> Download volledige back-up
-          </ButtonLink>
-        </aside>
+        </details>
       </section>
 
-      <section className="mb-12">
+      <section id="herstel" className="mb-12 scroll-mt-24" aria-labelledby="restore-title">
         <div className="section-head">
-          <h2>Restore vanuit JSON back-up</h2>
-          <p>Controleer een back-up eerst met een dry-run voordat je gegevens vervangt.</p>
+          <h2 id="restore-title">Herstellen</h2>
         </div>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
           {canRestore ? (
@@ -122,9 +96,9 @@ export default async function ExportPage({ searchParams }: { searchParams?: Prom
             <Input id="backupFile" name="backupFile" type="file" accept="application/json,.json" required />
             <div className="mt-4">
               <FieldLabel htmlFor="restoreSection">Wat wil je herstellen?</FieldLabel>
-              <select id="restoreSection" name="sections" defaultValue="all" className="min-h-10 w-full rounded-md border border-border bg-[var(--color-panel-strong)] px-3 text-sm text-[var(--color-text)]">
+              <Select id="restoreSection" name="sections" defaultValue="all">
                 {Object.entries(RESTORE_SECTIONS).map(([value, section]) => <option key={value} value={value}>{section.label}</option>)}
-              </select>
+              </Select>
             </div>
             <FieldHint>Dry-run valideert checksums en toont hoeveel rijen nieuw zijn, worden overschreven of verdwijnen. Alleen exact hetzelfde bestand én dezelfde selectie kan daarna binnen 30 minuten worden hersteld.</FieldHint>
             <div className="mt-5 flex flex-wrap gap-2">
@@ -137,29 +111,43 @@ export default async function ExportPage({ searchParams }: { searchParams?: Prom
             </div>
           </form>
           ) : (
-            <div className="border border-border border-t-[var(--color-text)] bg-[var(--color-panel-strong)] p-5 md:p-6">
-              {restoreStatus ? (
-                <div className="mb-4 border border-border bg-[var(--color-surface)] p-4 text-xs leading-5 text-[var(--color-text-muted)]">
-                  {restoreStatus === "geen-rechten" ? <StatusBadge tone="warning">Geen rechten</StatusBadge> : null}
-                  {restoreMessage ? <p className="mt-2 text-[var(--color-warning)]">{restoreMessage}</p> : null}
-                </div>
-              ) : null}
-              <StatusBadge tone="warning">Alleen eigenaar</StatusBadge>
-              <p className="mt-3 text-sm leading-6 text-[var(--color-text-muted)]">Export downloaden mag als beheerder; restore is beperkt tot eigenaar omdat dit finance-data vervangt.</p>
-            </div>
+            <p className="border-t border-[var(--color-text)] pt-4 text-sm text-[var(--color-text-muted)]">
+              {restoreStatus === "geen-rechten" && restoreMessage ? <span className="mb-2 block text-[var(--color-warning)]">{restoreMessage}</span> : null}
+              Alleen de eigenaar kan een back-up terugzetten.
+            </p>
           )}
-          <aside className="self-start border border-border bg-[var(--color-surface)] p-5 text-sm leading-6 text-[var(--color-text-muted)] md:p-6">
-            <h3 className={CARD_LABEL}>Wat gebeurt er?</h3>
-            <ul className="mt-4 space-y-2 border-t border-border pt-4">
+          <details className="group self-start border-b border-border">
+            <summary className={SUMMARY}>Wat gebeurt er bij herstel?</summary>
+            <ul className="space-y-2 pb-4 text-sm leading-6 text-[var(--color-text-muted)]">
               <li>Alleen de gekozen gegevensgroep wordt vervangen; een volledige restore blijft beschikbaar.</li>
               <li>Gebruikers en actieve sessies blijven bestaan.</li>
               <li>De restore draait in een database-transactie.</li>
-              <li>Dry-run en restore worden vastgelegd in het auditlog.</li>
+              <li>Dry-run en restore worden vastgelegd bij Wijzigingen.</li>
             </ul>
-          </aside>
+          </details>
         </div>
       </section>
+
+      <section id="wijzigingen" className="mb-12 scroll-mt-24" aria-labelledby="audit-title">
+        <div className="section-head">
+          <h2 id="audit-title">Wijzigingen</h2>
+          <p>Gevoelige velden zoals IBAN en e-mail worden afgeschermd.</p>
+        </div>
+        <AuditLogTable entries={auditEntries} />
+      </section>
     </>
+  );
+}
+
+const SUMMARY = "flex min-h-12 cursor-pointer list-none items-center justify-between gap-4 px-1 py-3 text-sm text-[var(--color-text)] [&::-webkit-details-marker]:hidden";
+
+function DownloadRow({ href, icon, title, meta, primary = false }: { href: string; icon: ReactNode; title: string; meta: string; primary?: boolean }) {
+  return (
+    <div className="grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 border-b border-border px-1 py-3">
+      <span className="text-[var(--color-text-subtle)]">{icon}</span>
+      <span className="min-w-0"><strong className="block text-sm font-medium text-[var(--color-text)]">{title}</strong><small className={`mt-0.5 block ${CARD_LABEL}`}>{meta}</small></span>
+      <ButtonLink href={href} variant={primary ? "primary" : "secondary"} size="sm"><Download aria-hidden="true" size={14} /> Download</ButtonLink>
+    </div>
   );
 }
 

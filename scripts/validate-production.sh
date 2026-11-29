@@ -93,7 +93,7 @@ if ! grep -q "huishouden_session" "${COOKIE_JAR}"; then
   exit 1
 fi
 
-for route in /dashboard /planning /scenario /vermogen /dashboard/detail '/inzicht?rapport=overzicht' '/inzicht?rapport=trends' '/inzicht?rapport=jaar' '/inzicht?rapport=verwachting' /rapportages /rekeningen /vaste-lasten /importeren /categoriseren /sparen /transacties /exporteren /beheer /beheer/productstatus /instellingen; do
+for route in /dashboard /planning /vermogen /dashboard/detail '/inzicht?rapport=overzicht' '/inzicht?rapport=trends' '/inzicht?rapport=jaar' /rapportages /rekeningen /vaste-lasten /importeren /categoriseren /transacties /exporteren /beheer /beheer/productstatus /instellingen/2fa; do
   route_result="$(curl -s -L -b "${COOKIE_JAR}" -o /dev/null -w "%{http_code} %{url_effective}" --max-time 60 "${APP_URL}${route}")"
   route_status="${route_result%% *}"
   route_url="${route_result#* }"
@@ -104,7 +104,7 @@ for route in /dashboard /planning /scenario /vermogen /dashboard/detail '/inzich
   fi
 done
 
-for redirect_check in "/analyse|/inzicht?rapport=trends" "/rapport|/rapportages" "/geldplanning|/planning" "/budget|/dashboard" "/budgetten|/dashboard"; do
+for redirect_check in "/analyse|/inzicht?rapport=trends" "/rapport|/rapportages" "/geldplanning|/planning" "/budget|/dashboard" "/budgetten|/dashboard" "/scenario|/planning" "/sparen|/vermogen" "/instellingen|/beheer#weergave" "/audit|/exporteren#wijzigingen"; do
   source_path="${redirect_check%%|*}"
   destination="${redirect_check#*|}"
   redirect_headers="$(curl -s -D - -o /dev/null --max-time 15 "${APP_URL}${source_path}")"
@@ -154,12 +154,12 @@ if [[ "${CAN_EXPORT}" == "true" ]]; then
       echo "nok ${export_path} mist CSV-productcontract 1.1"
       exit 1
     fi
-    if [[ "${export_path}" == "/api/export/today" ]] && ! grep -q '"# calculation_contract";"3.1.0"' "${CSV_BODY}"; then
-      echo "nok ${export_path} mist rekencontract 3.1.0"
+    if [[ "${export_path}" == "/api/export/today" ]] && ! grep -q '"# calculation_contract";"3.2.0"' "${CSV_BODY}"; then
+      echo "nok ${export_path} mist rekencontract 3.2.0"
       exit 1
     fi
   done
-  echo "ok  contextuele CSV-exports: productcontract 1.1, rekencontract 3.1.0"
+  echo "ok  contextuele CSV-exports: productcontract 1.1, rekencontract 3.2.0"
 else
   for export_path in \
     '/api/export/report?periodType=month' \

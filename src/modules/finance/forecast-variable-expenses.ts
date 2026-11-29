@@ -183,6 +183,91 @@ export function estimateSpendingTempo(input: {
   return { rows, coverage, dailyVariableRate: roundMoney(monthToDate / elapsedDays), limitedSpendingHistory: true };
 }
 
+/** Rekencontract 3.2: bounds for the seasonal factor on the ordinary tempo. */
+export const SEASONAL_FACTOR_MIN = 0.8;
+export const SEASONAL_FACTOR_MAX = 1.4;
+/** Months before the reference month (last year) that form its baseline. */
+export const SEASONAL_BASELINE_MONTHS = 6;
+/** Below this number of covered baseline months the factor is 1. */
+export const MIN_SEASONAL_BASELINE_MONTHS = 3;
+/** Projection months (from the peildatum's month) for which a factor is computed. */
+export const SEASONAL_PROJECTION_MONTHS = 12;
+
+export interface SeasonalFactor {
+  /** Projection month (YYYY-MM) the factor applies to. */
+  month: string;
+  /** Same calendar month last year (YYYY-MM). */
+  referenceMonth: string;
+  /** Bounded factor, rounded to two decimals; 1 without (complete) history. */
+  factor: number;
+  /** Unbounded ratio, for explanation; undefined without history. */
+  rawFactor?: number;
+  referenceTotal?: number;
+  baselineAverage?: number;
+  baselineMonths: number;
+}
+
+/**
+ * Seasonal factor per projection month (rekencontract 3.2):
+ * factor = total(same calendar month last year) / average(the complete months in the six
+ * months before it), bounded to [0.8, 1.4]. The reference month must be covered (same rule as
+ * the tempo: months after the latest first month of the covered payment accounts) and at least
+ * three of the six baseline months must be covered; otherwise the factor is 1. One-off
+ * transactions, savings, investments and internal transfers are left out, as for the tempo.
+ */
+export function estimateSeasonalFactors(input: {
+  asOf: string;
+  categoryIds: string[];
+  transactions: SpendingHistoryTransaction[];
+  accounts: SpendingCoverageAccount[];
+  months?: number;
+}): SeasonalFactor[] {
+  const coverage = resolveSpendingCoverage(input.accounts, input.asOf);
+  const asOfMonth = input.asOf.slice(0, 7);
+  const projectionMonths = Array.from({ length: input.months ?? SEASONAL_PROJECTION_MONTHS }, (_, index) => shiftMonth(asOfMonth, index));
+  const totals = monthlyVariableTotals(input.transactions, input.categoryIds);
+  const isCovered = (month: string) => coverage.covered && month < asOfMonth && (!coverage.firstCoveredMonth || month > coverage.firstCoveredMonth);
+  return projectionMonths.map((month) => {
+    const referenceMonth = shiftMonth(month, -12);
+    const baseline = Array.from({ length: SEASONAL_BASELINE_MONTHS }, (_, index) => shiftMonth(referenceMonth, index - SEASONAL_BASELINE_MONTHS)).filter(isCovered);
+    const neutral: SeasonalFactor = { month, referenceMonth, factor: 1, baselineMonths: baseline.length };
+    if (!isCovered(referenceMonth) || baseline.length < MIN_SEASONAL_BASELINE_MONTHS) return neutral;
+    const referenceTotal = roundMoney(totals.get(referenceMonth) ?? 0);
+    const baselineAverage = roundMoney(baseline.reduce((sum, item) => sum + (totals.get(item) ?? 0), 0) / baseline.length);
+    if (baselineAverage <= 0) return neutral;
+    const rawFactor = referenceTotal / baselineAverage;
+    const factor = Math.round(Math.min(Math.max(rawFactor, SEASONAL_FACTOR_MIN), SEASONAL_FACTOR_MAX) * 100) / 100;
+    return { month, referenceMonth, factor, rawFactor: Math.round(rawFactor * 1000) / 1000, referenceTotal, baselineAverage, baselineMonths: baseline.length };
+  });
+}
+
+/** `{ "YYYY-MM": factor }` for the projection; months with factor 1 are left out. */
+export function seasonalFactorMap(factors: SeasonalFactor[]): Record<string, number> {
+  return Object.fromEntries(factors.filter((item) => item.factor !== 1).map((item) => [item.month, item.factor]));
+}
+
+const MONTH_NAMES = ["Januari", "Februari", "Maart", "April", "Mei", "Juni", "Juli", "Augustus", "September", "Oktober", "November", "December"];
+
+/** "December: +27% t.o.v. normaal (vorig jaar)". */
+export function seasonalFactorLabel(month: string, factor: number) {
+  const percent = Math.round((factor - 1) * 100);
+  const sign = percent > 0 ? "+" : percent < 0 ? "−" : "±";
+  return `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]}: ${sign}${Math.abs(percent)}% t.o.v. normaal (vorig jaar)`;
+}
+
+/** Variable spending per month (YYYY-MM) over the given categories, without one-offs. */
+function monthlyVariableTotals(transactions: SpendingHistoryTransaction[], categoryIds: string[]) {
+  const excluded = new Set<string>(NON_SPENDING_CATEGORY_IDS);
+  const included = new Set(categoryIds.filter((categoryId) => !excluded.has(categoryId)));
+  const totals = new Map<string, number>();
+  for (const transaction of transactions) {
+    if (transaction.amount >= 0 || transaction.oneOff || !included.has(transaction.categoryId)) continue;
+    const month = transaction.date.slice(0, 7);
+    totals.set(month, (totals.get(month) ?? 0) + Math.abs(transaction.amount));
+  }
+  return totals;
+}
+
 /** True when history exists but covers fewer than three complete months. */
 export function hasLimitedSpendingHistory(rows: ForecastVariableExpenseRow[]) {
   const months = monthlySpendingTotals(rows).length;

@@ -10,17 +10,15 @@ import { CanvasRenderer } from "echarts/renderers";
 import { ArrowLeft, ArrowRight, Download } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, PageHeader, StatusBadge } from "@/components/ui";
-import { ReportNavigation, type ReportDestinationId } from "@/components/finance/report-navigation";
+import { ReportNavigation } from "@/components/finance/report-navigation";
 import { downloadCsvFile } from "@/lib/csv";
 import { buildYearMatrix, yearMatrixToCsv, type YearMatrix as YearMatrixData, type YearMatrixRow as YearMatrixRowData } from "@/modules/finance/year-matrix";
 import { observeTheme, readChartTheme, type ChartTheme } from "@/lib/chart-theme";
-import { getReportDestination, parseReportSlug } from "@/lib/report-destinations";
+import { getReportDestination, parseReportSlug, type HubReportDestination } from "@/lib/report-destinations";
 import { formatCurrency, formatMonthLabel, formatShortMonth } from "@/lib/format";
-import type { BalanceForecastData } from "@/modules/finance/balance-forecast";
-import type { FinancialHealthData } from "@/modules/finance/health-score";
 import type { DashboardInsight } from "@/modules/finance/repository";
 import type { FixedExpense } from "@/modules/finance/types";
-import { resultLabel, resultStatus } from "@/modules/finance/ux-labels";
+import { resultLabel } from "@/modules/finance/ux-labels";
 import { getExpenseCategoryBenchmark, getExpenseCategoryRows, getExpenseCategoryTrend } from "@/modules/finance/insight-category-series";
 import { buildDecisionInsights } from "@/modules/finance/decision-insights";
 
@@ -36,10 +34,10 @@ const chartFont = "Montserrat";
 
 echarts.use([BarChart, LineChart, AriaComponent, GridComponent, LegendComponent, TooltipComponent, DataZoomComponent, CanvasRenderer]);
 
-export function InzichtClient({ health, forecast, insight, fixedExpenses, year, safeToSpend, lowestBalance, initialReport = "overview" }: { health: FinancialHealthData; forecast: BalanceForecastData; insight: DashboardInsight; fixedExpenses: FixedExpense[]; year: string; safeToSpend: number; lowestBalance: number; initialReport?: Exclude<ReportDestinationId, "month"> }) {
+export function InzichtClient({ insight, fixedExpenses, year, safeToSpend, lowestBalance, initialReport = "overview" }: { insight: DashboardInsight; fixedExpenses: FixedExpense[]; year: string; safeToSpend: number; lowestBalance: number; initialReport?: HubReportDestination }) {
   const [selectedMonth, setSelectedMonth] = useState(insight.latestMonth ?? insight.balanceSeries.at(-1)?.month ?? "");
   const [visibleMonths, setVisibleMonths] = useState<3 | 6 | 12 | "all">(6);
-  const [activeReport, setActiveReport] = useState<Exclude<ReportDestinationId, "month">>(initialReport);
+  const [activeReport, setActiveReport] = useState<HubReportDestination>(initialReport);
   const selectedIndex = Math.max(0, insight.balanceSeries.findIndex((row) => row.month === selectedMonth));
   const selectedRow = insight.balanceSeries[selectedIndex] ?? insight.balanceSeries.at(-1);
   const windowSize = visibleMonths === "all" ? insight.balanceSeries.length : visibleMonths;
@@ -68,7 +66,7 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
     };
   }, []);
 
-  function selectReport(report: Exclude<ReportDestinationId, "month">) {
+  function selectReport(report: HubReportDestination) {
     setActiveReport(report);
     window.history.pushState(null, "", getReportDestination(report).href);
   }
@@ -79,7 +77,6 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
         title="Rapporten"
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
-            <StatusBadge tone={spendableNet >= 0 ? "success" : "warning"}>{resultStatus(spendableNet)}</StatusBadge>
             <Button size="sm" variant="secondary" onClick={() => setSelectedMonth(insight.balanceSeries[Math.max(0, selectedIndex - 1)]?.month ?? selectedMonth)} aria-label="Vorige maand">
               <ArrowLeft aria-hidden="true" size={14} />
             </Button>
@@ -93,7 +90,6 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
           { label: resultLabel(spendableNet), value: formatSignedCurrency(spendableNet), detail: `${formatCurrency(selectedRow?.income ?? 0)} binnen, ${formatCurrency((selectedRow?.spendableExpenses ?? 0) + (selectedRow?.savings ?? 0) + (selectedRow?.investments ?? 0))} eruit`, lead: true, tone: spendableNet < 0 ? "risk" : undefined },
           { label: "Vrij na gewone uitgaven", value: formatSignedCurrency(netAfterNormalExpenses), detail: "Voor sparen, beleggen of buffer", tone: netAfterNormalExpenses < 0 ? "risk" : undefined },
           { label: "Totaal saldo", value: formatCurrency(selectedRow?.totalBalance ?? insight.totalBalance), detail: `Betaal ${formatCurrency(selectedRow?.paymentBalance ?? insight.paymentBalance)} · spaar ${formatCurrency(selectedRow?.savingsBalance ?? insight.savingsBalance)}` },
-          { label: "6 mnd verwachting", value: forecast.forecast.length ? formatCurrency(forecast.forecastEnd) : "—", detail: forecast.forecast.length ? `Historisch tempo ${formatSignedCurrency(forecast.avgMonthlyNet)} per maand` : "Minimaal drie afgeronde maanden nodig", tone: forecast.forecast.length && forecast.trendDirection === "down" ? "risk" : undefined },
         ]}
       />
 
@@ -191,20 +187,6 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
         </section>
       ) : null}
 
-      {activeReport === "forecast" ? (
-        <section id="verwachting" className="mb-10">
-          <section className={cardClass}>
-            <CardHead
-              label="Saldoraming"
-              title="Waar kan je saldo over zes maanden uitkomen?"
-              aside={<StatusBadge tone={health.bufferStatus === "critical" ? "warning" : health.bufferStatus === "warning" ? "info" : "success"}>{health.label}</StatusBadge>}
-            />
-            {!forecast.forecast.length ? <p className="mb-4 text-xs leading-5 text-[var(--color-text-muted)]">Er zijn minimaal drie afgeronde kalendermaanden nodig voor een saldoraming.</p> : null}
-            {forecast.dataWarnings.length > 0 ? <div className="mb-4 border border-border border-l-2 border-l-[var(--color-warning)] p-3 text-xs leading-5 text-[var(--color-text)]">{forecast.dataWarnings.map((warning) => <p key={warning}>{warning}</p>)}</div> : null}
-            <ForecastChart forecast={forecast} />
-          </section>
-        </section>
-      ) : null}
     </>
   );
 }
@@ -564,31 +546,6 @@ function CategoryTrendChart({ rows, months }: { rows: DashboardInsight["category
         lineStyle: { width: index === 0 ? 2 : 1.5 },
         data: category.values,
       })),
-    };
-  };
-  return <EChartsPanel className="h-80" option={option} />;
-}
-
-function ForecastChart({ forecast }: { forecast: BalanceForecastData }) {
-  const rows = [...forecast.history, ...forecast.forecast];
-  if (rows.length < 2) return <EmptyChart label="Nog te weinig historie voor een vooruitblik." />;
-  const option = (theme: ChartTheme): EChartsOption => {
-    const base = chartBase(theme);
-    return {
-      color: [theme.series[0], theme.series[1], theme.series[3], theme.series[3]],
-      animationDuration: 400,
-      textStyle: base.textStyle,
-      tooltip: { ...base.tooltip, trigger: "axis", valueFormatter: (value) => formatCurrency(Number(value)) },
-      legend: base.legend,
-      grid: { left: 64, right: 12, top: 44, bottom: 28 },
-      xAxis: { ...base.xAxis, type: "category", data: rows.map((row) => formatShortMonth(row.month)) },
-      yAxis: { ...base.yAxis, type: "value" },
-      series: [
-        { name: "Teruggerekend / actueel", type: "line", smooth: false, data: rows.map((row) => (row.isForecast ? null : row.balance)), lineStyle: { width: 2 }, symbol: "circle", symbolSize: 4 },
-        { name: "Verwachting", type: "line", smooth: false, data: rows.map((row) => row.balance), lineStyle: { width: 1.5, type: "dashed" }, symbol: "circle", symbolSize: 4 },
-        { name: "Indicatieve bovengrens", type: "line", smooth: false, data: rows.map((row) => row.upperBound ?? null), lineStyle: { width: 1, type: "dotted" }, symbol: "none" },
-        { name: "Indicatieve ondergrens", type: "line", smooth: false, data: rows.map((row) => row.lowerBound ?? null), lineStyle: { width: 1, type: "dotted" }, symbol: "none" },
-      ],
     };
   };
   return <EChartsPanel className="h-80" option={option} />;

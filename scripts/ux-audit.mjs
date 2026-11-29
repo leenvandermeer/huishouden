@@ -13,14 +13,10 @@ const routes = [
   "/rekeningen",
   `/rekeningen/${accountId}`,
   "/planning?days=30",
-  "/scenario",
   "/vaste-lasten",
-  "/sparen",
   "/inzicht?rapport=overzicht",
   "/inzicht?rapport=trends",
   "/inzicht?rapport=jaar",
-  "/inzicht?rapport=verwachting",
-  "/inzicht?rapport=maandrapport",
   "/rapportages",
   "/transacties",
   "/importeren",
@@ -28,9 +24,8 @@ const routes = [
   "/categorieen",
   "/mappingregels",
   "/exporteren",
-  "/audit",
   "/beheer/productstatus",
-  "/instellingen",
+  "/instellingen/2fa",
 ];
 
 const browser = await chromium.launch({ executablePath, headless: true });

@@ -16,22 +16,9 @@ export default async function AccountsPage() {
     getAccountSummariesFromDatabase(),
   ]);
   const canMutate = user.role !== "readonly";
-  const paymentBalance = accounts.filter((account) => account.type === "betaalrekening").reduce((sum, account) => sum + account.balance, 0);
-  const savingsBalance = accounts.filter((account) => account.type === "spaarrekening").reduce((sum, account) => sum + account.balance, 0);
-  const investmentBalance = accounts.filter((account) => account.type === "beleggingsrekening").reduce((sum, account) => sum + account.balance, 0);
-  const debtBalance = accounts.filter((account) => account.type === "schuld").reduce((sum, account) => sum + account.balance, 0);
-  const totalBalance = paymentBalance + savingsBalance + investmentBalance + debtBalance;
   return (
     <>
-      <PageHeader eyebrow="Rekeningen beheren" title="Je rekeningen" description={canMutate ? (importInfo ? `${importInfo.accountCount} rekeningen gevonden. Controleer of de saldi kloppen.` : "Voeg je betaal-, spaar-, beleggings- of schuldrekening toe.") : "Je kunt de rekeningen bekijken, maar niet aanpassen."} actions={<ButtonLink href="/vermogen" variant="secondary" size="sm">Naar Vermogen</ButtonLink>}
-        stats={[
-          { label: "Netto vermogen", value: formatCurrency(totalBalance), detail: `${accounts.length} ${accounts.length === 1 ? "rekening" : "rekeningen"}`, lead: true, tone: totalBalance < 0 ? "risk" : undefined },
-          { label: "Betaalrekeningen", value: formatCurrency(paymentBalance) },
-          { label: "Spaarrekeningen", value: formatCurrency(savingsBalance) },
-          { label: "Beleggingen", value: formatCurrency(investmentBalance) },
-          { label: "Schulden", value: formatCurrency(debtBalance), tone: debtBalance < 0 ? "risk" : undefined },
-        ]}
-      />
+      <PageHeader eyebrow="Rekeningen beheren" title="Je rekeningen" description={canMutate ? (importInfo ? `${importInfo.accountCount} rekeningen gevonden. Controleer of de saldi kloppen.` : "Voeg je betaal-, spaar-, beleggings- of schuldrekening toe.") : "Je kunt de rekeningen bekijken, maar niet aanpassen."} />
       {!canMutate ? <div className="mb-6"><ReadonlyNotice /></div> : null}
 
       {canMutate ? (
@@ -132,12 +119,12 @@ export default async function AccountsPage() {
                   <input type="hidden" name="accountId" value={account.id} />
                   <button
                     type="submit"
-                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2 ${account.excluded_from_import ? "bg-[var(--color-warning)]" : "bg-[var(--color-success)]"}`}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2 ${account.excluded_from_import ? "bg-[var(--color-warning)]" : "bg-[var(--color-success)]"}`}
                     role="switch"
                     aria-checked={!account.excluded_from_import}
                     aria-label={account.excluded_from_import ? "Sluit uit van import" : "Sluit in bij import"}
                   >
-                    <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${account.excluded_from_import ? "translate-x-4" : "translate-x-0"}`} />
+                    <span className={`pointer-events-none inline-block h-4 w-4 transform bg-[var(--color-bg)] ring-0 transition duration-200 ease-in-out ${account.excluded_from_import ? "translate-x-4" : "translate-x-0"}`} />
                   </button>
                   <span className="text-[0.68rem] text-[var(--color-text-muted)]">
                     {account.excluded_from_import ? "Uitgesloten van import" : "Meedoen aan import"}

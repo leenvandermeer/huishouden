@@ -56,7 +56,7 @@ export function toFilteredTransactionsCsv(input: {
 }
 
 export function toTodayCalculationCsv(forecast: DashboardCashflowForecast, exportedAt?: string) {
-  const metadata = csvMetadata("today_calculation", exportedAt, forecast.asOf, `horizon=${forecast.horizon.date};reason=${forecast.horizon.reason};low_point=${forecast.lowPoint.date};limited_by=${forecast.limitedBy};daily_rate=${forecast.dailyVariableRate}`);
+  const metadata = csvMetadata("today_calculation", exportedAt, forecast.asOf, `horizon=${forecast.horizon.date};reason=${forecast.horizon.reason};low_point=${forecast.lowPoint.date};limited_by=${forecast.limitedBy};daily_rate=${forecast.dailyVariableRate}${forecast.seasonalAdjustments?.length ? `;seasonal=${forecast.seasonalAdjustments.map((item) => `${item.month}:${item.factor}`).join(",")}` : ""}`);
   const horizon = forecast.horizon.date;
   const low = forecast.lowPoint.date;
   const expenses = forecast.timeline.filter((item) => item.type === "expense" && item.date < horizon && item.sourceType !== "reservation");

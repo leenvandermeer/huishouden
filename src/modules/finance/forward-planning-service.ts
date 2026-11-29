@@ -12,6 +12,7 @@ export async function getForwardPlanningFromDatabase(horizonDays: 30 | 60 | 90) 
       sources: bundle.sources,
       skippedEventKeys: bundle.skippedEventKeys,
       dailyVariableRate: bundle.dailyVariableRate,
+      seasonalFactors: bundle.seasonalFactors,
       limitedSpendingHistory: bundle.limitedSpendingHistory,
     }),
     accounts: bundle.accounts,

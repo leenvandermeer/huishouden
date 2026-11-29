@@ -83,12 +83,13 @@ function scenarioSafeToSpend(planning: ForwardPlanningModel, scenario: MoneyScen
     status: "manual",
     confidence: "high",
     accountLabel: "Scenario",
-    sourceHref: "/scenario",
+    sourceHref: "/planning",
   }));
   const run = (sources: ProjectionSource[]) => projectCashflow({
     asOf: planning.asOf,
     openingBalance: planning.openingBalance,
     dailyVariableRate: planning.projection.dailyVariableRate,
+    seasonalFactors: planning.projection.seasonalFactors,
     sources,
     skippedEventKeys: new Set(planning.projection.skippedEventKeys),
     limitedSpendingHistory: planning.projection.limitedSpendingHistory,

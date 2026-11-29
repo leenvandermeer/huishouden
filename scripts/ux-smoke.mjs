@@ -72,15 +72,23 @@ try {
   await macbook.page.locator(".stats-strip dt").getByText("Laagste saldo", { exact: true }).waitFor();
   const calculationDetails = macbook.page.locator("details.runway-breakdown");
   await calculationDetails.locator("summary").click();
-  await calculationDetails.getByText("rekencontract 3.1.0", { exact: false }).waitFor();
+  await calculationDetails.locator(".runway-breakdown__total").waitFor();
+  if (await calculationDetails.getByText("Gebruikte bronnen", { exact: true }).count()) throw new Error("Vandaag toont nog het blok Gebruikte bronnen");
+  for (const label of ["Vandaag", "Planning", "Vaste lasten", "Transacties", "Rapporten"]) await macbook.page.getByRole("navigation", { name: "Hoofdnavigatie" }).getByRole("link", { name: label, exact: true }).waitFor();
+  if ((await macbook.page.getByRole("navigation", { name: "Hoofdnavigatie" }).getByRole("link").count()) !== 5) throw new Error("Hoofdmenu heeft niet precies vijf items");
+  await macbook.page.getByRole("link", { name: "Instellingen", exact: true }).click();
+  await macbook.page.waitForURL(/\/beheer$/);
+  await macbook.page.goto(`${baseUrl}/dashboard`, { waitUntil: "domcontentloaded" });
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook.png`, fullPage: true, caret: "initial" });
 
   await macbook.page.goto(`${baseUrl}/transacties`, { waitUntil: "domcontentloaded" });
-  await macbook.page.locator("table.data-table-modern").waitFor();
+  await macbook.page.locator("ul.tx-list").waitFor();
   if (await macbook.page.getByText("Kolommen", { exact: true }).count()) throw new Error("Kolomkeuze staat nog op de transactiepagina");
-  if (await macbook.page.locator("table.data-table-modern tbody tr").count() === 0) throw new Error("Transactietabel heeft geen rijen op MacBook");
-  const macbookHorizontalSize = await macbook.page.locator(".transaction-table-scroll").evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
-  if (macbookHorizontalSize.scroll > macbookHorizontalSize.client + 1) throw new Error(`Transactietabel past niet op MacBook (${macbookHorizontalSize.scroll}px in ${macbookHorizontalSize.client}px)`);
+  if (await macbook.page.locator("ul.tx-list > li").count() === 0) throw new Error("Transactielijst heeft geen rijen op MacBook");
+  const macbookHorizontalSize = await macbook.page.locator("ul.tx-list").evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
+  if (macbookHorizontalSize.scroll > macbookHorizontalSize.client + 1) throw new Error(`Transactielijst past niet op MacBook (${macbookHorizontalSize.scroll}px in ${macbookHorizontalSize.client}px)`);
+  const duplicateIds = await macbook.page.evaluate(() => { const seen = new Set(); return Array.from(document.querySelectorAll("[id]")).map((element) => element.id).filter((id) => seen.has(id) || !seen.add(id)); });
+  if (duplicateIds.length) throw new Error(`Transactiepagina heeft dubbele id's: ${duplicateIds.slice(0, 5).join(", ")}`);
   for (const removed of ["Patroon", "Zekerheid", "Sorteren op", "Filter opslaan"]) {
     if (await macbook.page.getByText(removed, { exact: true }).count()) throw new Error(`${removed} staat nog op de transactiepagina`);
   }
@@ -88,11 +96,13 @@ try {
   const filteredExport = await macbook.context.request.get(`${baseUrl}/api/export/transactions?categoryId=geen&sortBy=amount&sortDirection=asc`);
   if (filteredExport.status() !== 200 || !(await filteredExport.text()).includes('"# csv_product_version";"1.1"')) throw new Error("Gefilterde transactie-CSV voldoet niet aan productcontract 1.1");
   const todayExport = await macbook.context.request.get(`${baseUrl}/api/export/today`);
-  if (todayExport.status() !== 200 || !(await todayExport.text()).includes('"# calculation_contract";"3.1.0"')) throw new Error("Vandaag-CSV ontbreekt of volgt rekencontract 3.1.0 niet");
+  if (todayExport.status() !== 200 || !(await todayExport.text()).includes('"# calculation_contract";"3.2.0"')) throw new Error("Vandaag-CSV ontbreekt of volgt rekencontract 3.2.0 niet");
   const forwardExport = await macbook.context.request.get(`${baseUrl}/api/export/forward`);
   if (forwardExport.status() !== 200 || !(await forwardExport.text()).includes('"frequency"')) throw new Error("Vooruit-CSV ontbreekt of mist frequentie");
   await macbook.page.goto(`${baseUrl}/vermogen`, { waitUntil: "domcontentloaded" });
-  await macbook.page.getByRole("heading", { level: 1, name: "Je financiële geheel" }).waitFor();
+  await macbook.page.getByRole("heading", { level: 1, name: "Vermogen" }).waitFor();
+  await macbook.page.getByRole("navigation", { name: "Onderdelen van rapporten" }).getByRole("link", { name: "Vermogen", exact: true }).waitFor();
+  if (await macbook.page.getByText("Exporteer CSV", { exact: true }).count()) throw new Error("Vermogen toont nog een eigen CSV-knop; export staat op Back-up en herstel");
   await macbook.page.getByTestId("wealth-history-chart").waitFor();
   if (!(await macbook.page.getByTestId("wealth-history-chart").getAttribute("aria-label"))) throw new Error("Vermogensgrafiek mist een toegankelijke beschrijving");
   const wealthExport = await macbook.context.request.get(`${baseUrl}/api/export/wealth`);
@@ -115,28 +125,34 @@ try {
   await macbook.page.getByRole("heading", { level: 1, name: "Zonder categorie" }).waitFor();
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-transacties.png`, fullPage: true, caret: "initial" });
 
-  await macbook.page.goto(`${baseUrl}/planning?days=30`, { waitUntil: "domcontentloaded" });
-  await macbook.page.getByRole("heading", { level: 1, name: "De komende 30 dagen" }).waitFor();
+  await macbook.page.goto(`${baseUrl}/planning`, { waitUntil: "domcontentloaded" });
+  await macbook.page.getByRole("heading", { level: 1, name: "Tot je volgende inkomen" }).waitFor();
   if (await macbook.page.getByText(/Dagelijkse uitgaven zoals boodschappen zijn hier niet in meegerekend/).count()) throw new Error("Planning toont nog de oude disclaimer over dagelijkse uitgaven");
-  await macbook.page.getByText(/gewone uitgaventempo/).first().waitFor();
+  await macbook.page.getByText("Dagelijkse uitgaven (geschat)").first().waitFor();
   const planningSafeValue = (await macbook.page.locator(".stats-strip__lead dd, .stats-strip__lead strong").first().innerText()).trim();
   if (planningSafeValue !== todaySafeValue) throw new Error(`Planning (${planningSafeValue}) en Vandaag (${todaySafeValue}) tonen een ander Veilig-bedrag`);
-  for (const label of ["30 dagen", "60 dagen", "90 dagen"]) await macbook.page.getByRole("link", { name: label, exact: true }).waitFor();
-  await macbook.page.getByText("Laagste saldo binnen 30 dagen", { exact: true }).waitFor();
+  await macbook.page.getByRole("link", { name: "Toon 90 dagen", exact: true }).waitFor();
+  await macbook.page.locator(".stats-strip dt").getByText("Laagste saldo", { exact: true }).waitFor();
+  for (const removed of ["Wat als?", "Exporteer CSV", "Nu op betaalrekeningen", "Eenmalig maken"]) {
+    if (await macbook.page.getByText(removed, { exact: true }).count()) throw new Error(`${removed} staat nog op Planning`);
+  }
+  if (await macbook.page.locator(".planning-row").getByText(/^(Zelf ingevuld|Sterke schatting)$/).count()) throw new Error("Planningsregels tonen nog een statuslabel");
+  await macbook.page.goto(`${baseUrl}/planning?days=30`, { waitUntil: "domcontentloaded" });
+  await macbook.page.getByRole("heading", { level: 1, name: "De komende 30 dagen" }).waitFor();
   await macbook.page.getByRole("heading", { level: 2, name: "Van week tot week" }).waitFor();
   if (await macbook.page.getByText("Je planning beheren", { exact: true }).count()) throw new Error("Oud beheerblok staat nog onderaan Planning");
   const ninetyDayExport = await macbook.context.request.get(`${baseUrl}/api/export/forward?days=90`);
   if (ninetyDayExport.status() !== 200 || !(await ninetyDayExport.text()).includes('"# report_type";"forward_schedule"')) throw new Error("90-dagenplanning is niet exporteerbaar volgens het CSV-contract");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-vooruit.png`, fullPage: true, caret: "initial" });
 
-  await macbook.page.goto(`${baseUrl}/scenario`, { waitUntil: "domcontentloaded" });
-  await macbook.page.getByRole("heading", { level: 1, name: "Wat als?" }).waitFor();
-  await macbook.page.getByRole("heading", { level: 2, name: "Hoe verandert je verwachte saldo?" }).waitFor();
+  for (const [legacy, target] of [["/scenario", /\/planning$/], ["/sparen", /\/vermogen$/], ["/instellingen", /\/beheer#weergave$/], ["/audit", /\/exporteren#wijzigingen$/]]) {
+    await macbook.page.goto(`${baseUrl}${legacy}`, { waitUntil: "domcontentloaded" });
+    if (!target.test(macbook.page.url())) throw new Error(`${legacy} leidt niet door naar ${target} maar naar ${macbook.page.url()}`);
+  }
+  await macbook.page.getByRole("heading", { level: 2, name: "Wijzigingen" }).waitFor();
+  for (const label of ["Volledige back-up", "Transacties", "Planning", "Vermogen"]) await macbook.page.locator("#downloads").getByText(label, { exact: true }).waitFor();
   const scenarioExport = await macbook.context.request.get(`${baseUrl}/api/export/scenario?type=one_off_expense&amount=250&date=2026-09-24&label=Controle`);
   if (scenarioExport.status() !== 200 || !(await scenarioExport.text()).includes('"# report_type";"scenario_comparison"')) throw new Error("Scenario-CSV ontbreekt of voldoet niet aan productcontract 1.1");
-  const scenarioOverflow = await macbook.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  if (scenarioOverflow) throw new Error("Scenario heeft horizontale overflow op MacBook");
-  await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-scenario.png`, fullPage: true, caret: "initial" });
 
   await macbook.page.goto(`${baseUrl}/importeren`, { waitUntil: "domcontentloaded" });
   await macbook.page.getByRole("heading", { level: 1, name: "Importeer van iedere bank" }).waitFor();
@@ -176,12 +192,12 @@ try {
 
   await macbook.page.setViewportSize({ width: 2048, height: 1080 });
   await macbook.page.goto(`${baseUrl}/transacties`, { waitUntil: "domcontentloaded" });
-  await macbook.page.locator("table.data-table-modern").waitFor();
+  await macbook.page.locator("ul.tx-list").waitFor();
   for (const heading of ["Datum", "Omschrijving", "Bedrag", "Categorie"]) {
-    if (!(await macbook.page.getByRole("columnheader", { name: heading, exact: true }).isVisible())) throw new Error(`Tabelkolom ${heading} is niet zichtbaar op groot scherm`);
+    if (!(await macbook.page.getByRole("navigation", { name: "Sorteren" }).getByRole("link", { name: new RegExp(heading, "i") }).isVisible())) throw new Error(`Sorteerknop ${heading} is niet zichtbaar op groot scherm`);
   }
-  const horizontalSize = await macbook.page.locator(".transaction-table-scroll").evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
-  if (horizontalSize.scroll > horizontalSize.client + 1) throw new Error(`Transactietabel past niet volledig op een groot scherm (${horizontalSize.scroll}px in ${horizontalSize.client}px)`);
+  const horizontalSize = await macbook.page.locator("ul.tx-list").evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
+  if (horizontalSize.scroll > horizontalSize.client + 1) throw new Error(`Transactielijst past niet volledig op een groot scherm (${horizontalSize.scroll}px in ${horizontalSize.client}px)`);
   const transactionLayout = await macbook.page.evaluate(() => ({
     height: document.documentElement.scrollHeight,
     outliers: Array.from(document.querySelectorAll("body *"))
@@ -245,12 +261,15 @@ try {
   const mobileCalculation = mobile.page.locator("details.runway-breakdown");
   await mobileCalculation.locator("summary").click();
   if ((await mobileCalculation.evaluate((element) => getComputedStyle(element).position)) !== "fixed") throw new Error("Uitleg over veilig te besteden opent niet als mobiele sheet");
-  await mobileCalculation.getByText("Gebruikte bronnen", { exact: true }).waitFor();
+  await mobileCalculation.locator(".runway-breakdown__total").waitFor();
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile.png`, fullPage: true, caret: "initial" });
   await mobile.page.keyboard.press("Escape");
   await mobile.page.goto(`${baseUrl}/vaste-lasten`, { waitUntil: "domcontentloaded" });
-  await mobile.page.getByRole("heading", { level: 2, name: "Betaalcyclus" }).waitFor();
-  await mobile.page.getByRole("heading", { level: 2, name: "Verwachte inkomsten" }).waitFor();
+  await mobile.page.getByRole("heading", { level: 2, name: "Inkomsten" }).waitFor();
+  await mobile.page.getByRole("heading", { level: 2, name: "Vaste lasten" }).waitFor();
+  for (const removed of ["Betaalcyclus", "Exporteer CSV", "Kandidaten", "Signalen"]) {
+    if (await mobile.page.getByText(removed, { exact: true }).count()) throw new Error(`${removed} staat nog op Vaste lasten`);
+  }
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-vooruit.png`, fullPage: true, caret: "initial" });
   await mobile.page.goto(`${baseUrl}/planning?days=30`, { waitUntil: "domcontentloaded" });
   await mobile.page.getByRole("heading", { level: 1, name: "De komende 30 dagen" }).waitFor();
@@ -258,11 +277,9 @@ try {
   const planningOverflow = await mobile.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   if (planningOverflow) throw new Error("Vooruit heeft horizontale overflow op mobiel");
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-planning.png`, fullPage: true, caret: "initial" });
-  await mobile.page.goto(`${baseUrl}/scenario`, { waitUntil: "domcontentloaded" });
-  await mobile.page.getByRole("heading", { level: 1, name: "Wat als?" }).waitFor();
-  const scenarioMobileOverflow = await mobile.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  if (scenarioMobileOverflow) throw new Error("Scenario heeft horizontale overflow op mobiel");
-  await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-scenario.png`, fullPage: true, caret: "initial" });
+  if ((await mobile.page.getByRole("navigation", { name: "Mobiele hoofdnavigatie" }).getByRole("link").count()) !== 5) throw new Error("Mobiele onderbalk heeft niet precies vijf items");
+  if (!(await mobile.page.getByRole("link", { name: "Instellingen", exact: true }).isVisible())) throw new Error("Tandwiel voor Instellingen staat niet in de mobiele header");
+  if (!(await mobile.page.getByRole("button", { name: "Uitloggen", exact: true }).isVisible())) throw new Error("Uitloggen staat niet in de mobiele header");
   await mobile.page.goto(`${baseUrl}/importeren`, { waitUntil: "domcontentloaded" });
   await mobile.page.getByRole("heading", { level: 1, name: "Importeer van iedere bank" }).waitFor();
   await mobile.page.getByText("CAMT.053", { exact: true }).first().waitFor();
@@ -280,7 +297,7 @@ try {
   if (productStatusMobileOverflow) throw new Error("Productstatus heeft horizontale overflow op mobiel");
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-productstatus.png`, fullPage: true, caret: "initial" });
   await mobile.page.goto(`${baseUrl}/vermogen`, { waitUntil: "domcontentloaded" });
-  await mobile.page.getByRole("heading", { level: 1, name: "Je financiële geheel" }).waitFor();
+  await mobile.page.getByRole("heading", { level: 1, name: "Vermogen" }).waitFor();
   const wealthMobileOverflow = await mobile.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   if (wealthMobileOverflow) throw new Error("Vermogen heeft horizontale overflow op mobiel");
   await assertBrandHeroContrast(mobile.page, "Mobiele vermogenssamenvatting in licht thema");
@@ -312,9 +329,8 @@ try {
   if (quarterMobileOverflow) throw new Error("Kwartaalrapport heeft horizontale overflow op mobiel");
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-rapportages-kwartaal.png`, fullPage: true, caret: "initial" });
   await mobile.page.goto(`${baseUrl}/transacties`, { waitUntil: "domcontentloaded" });
-  await mobile.page.locator("article").first().waitFor();
-  if (await mobile.page.locator("table.data-table-modern").isVisible()) throw new Error("Desktoptabel is zichtbaar op mobiel");
-  if (await mobile.page.locator("article").count() === 0) throw new Error("Mobiele transactielijst ontbreekt");
+  await mobile.page.locator("ul.tx-list > li").first().waitFor();
+  if (await mobile.page.locator("table").count()) throw new Error("Transacties rendert nog een tabel naast de lijst");
   if (!(await mobile.page.getByLabel("Categorie", { exact: true }).isVisible())) throw new Error("Categoriefilter is niet zichtbaar op mobiel");
   await mobile.page.getByText("Meer filters", { exact: false }).first().click();
   if (!(await mobile.page.getByLabel("Rekening", { exact: true }).isVisible())) throw new Error("Rekeningfilter is niet bereikbaar onder Meer filters");

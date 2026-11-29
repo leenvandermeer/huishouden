@@ -15,6 +15,11 @@ export interface Account {
   balanceDate?: string;
   balanceCheckedAt?: string;
   balanceSource?: "import" | "manual";
+  /**
+   * Import only: the file had no balance (e.g. NIBC CSV without a balance column). The
+   * balance is then recomputed after saving as opening_balance + all transactions.
+   */
+  balanceInferred?: boolean;
   ownAccount: boolean;
   excluded_from_import: boolean;
   lastImportAt: string;

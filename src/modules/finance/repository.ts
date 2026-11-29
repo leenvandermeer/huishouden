@@ -3,14 +3,15 @@ import type { PoolClient } from "pg";
 import { getDatabaseUrl, getPool, query } from "../../server/db/pool";
 import { defaultCategories, INSERT_MISSING_CATEGORY_SQL, isNonStructuralIncomeCategory, PROTECTED_CATEGORY_IDS } from "./default-categories";
 import { estimateFixedExpenseDate } from "./fixed-expense-date";
+import { AMOUNT_SUGGESTION_EVIDENCE_DEBITS, suggestFixedExpenseAmount, type FixedExpenseAmountSuggestion } from "./fixed-expense-amount";
 import { detectRecurringFrequency, nextPlannedIncomeDate, normalizedSupplierKey, rollDateForward } from "./recurrence";
 import { marketCategories, marketMappingRules } from "./market-mapping";
 import { ownCounterAccountSql } from "./historical-match";
 import { RULE_APPLICATION_ORDER_SQL, ruleAmountRangeIdSuffix, ruleAmountRangeSql, validateRuleAmountRange } from "./rule-amount-range";
 import type { Account, CategorizationRule, CategorizationRuleScope, Category, FixedExpense, FixedExpenseCandidate, RecurringIncome, SavingsPot, Transaction } from "./types";
-import { estimateSpendingTempo } from "./forecast-variable-expenses";
+import { estimateSeasonalFactors, estimateSpendingTempo, seasonalFactorMap, type SeasonalFactor } from "./forecast-variable-expenses";
 import { FINANCIAL_CONTRACT_VERSION, NON_SPENDING_CATEGORY_IDS, STRUCTURAL_INCOME_CATEGORY_IDS, notNonSpendingCategorySql, savingsDepositCategorySql, savingsTransferCategorySql, type ForecastHorizonReason } from "./financial-contract";
-import { paymentAccountsBalance, projectCashflow, type CashflowProjection, type ProjectionSource } from "./cashflow-projection";
+import { paymentAccountsBalance, projectCashflow, type CashflowProjection, type ProjectionSource, type SeasonalAdjustment } from "./cashflow-projection";
 import { notManuallyCategorizedSql } from "./category-protection";
 import { installmentLabel, limitByInstallments, parseInstallment } from "./installments";
 import { classifyOneOffTransactions, markFinancedFromSavings, type OneOffInputTransaction } from "./one-off-transactions";
@@ -164,8 +165,10 @@ export interface DashboardCashflowForecast {
   cycleSurplus: number;
   liquidityLimit: number;
   uncertaintyMargin: number;
-  /** Ordinary daily spending tempo r. */
+  /** Ordinary daily spending tempo r (before the seasonal factor). */
   dailyVariableRate: number;
+  /** Months in the cycle whose tempo is r × a seasonal factor ≠ 1, with a short label (rekencontract 3.2). */
+  seasonalAdjustments: SeasonalAdjustment[];
   /** Extra per day on top of the ordinary tempo until the horizon; undefined on a shortfall. */
   dailyAmount?: number;
   nextIncome?: {
@@ -928,6 +931,10 @@ export interface ForecastSourceBundle {
   asOf: string;
   openingBalance: number;
   dailyVariableRate: number;
+  /** `YYYY-MM` → seasonal factor ≠ 1 (rekencontract 3.2). */
+  seasonalFactors: Record<string, number>;
+  /** Factor per projection month with its evidence, including neutral months. */
+  seasonalFactorDetails: SeasonalFactor[];
   limitedSpendingHistory: boolean;
   sources: ProjectionSource[];
   skippedEventKeys: Set<string>;
@@ -974,7 +981,9 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
       [STRUCTURAL_INCOME_CATEGORY_IDS, asOf],
     ),
     query<{ category_id: string; booked_on: string; amount: string; one_off: boolean }>(
-      // Six months before asOf plus this month so far (the latter only for the no-coverage fallback).
+      // Eighteen months before asOf plus this month so far: six for the tempo, the rest for the
+      // seasonal factors (same month last year and its six-month baseline); this month only
+      // for the no-coverage fallback.
       `select t.category_id, to_char(t.booked_at, 'YYYY-MM-DD') as booked_on, t.amount::text, ${oneOffSql("t")} as one_off
        from transactions t
        join accounts a on a.id = t.account_id
@@ -984,7 +993,7 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
          and t.internal_transfer_group is null
          and t.category_id is not null
          and not (t.category_id = any($2::text[]))
-         and t.booked_at >= date_trunc('month', $1::date) - interval '6 months'
+         and t.booked_at >= date_trunc('month', $1::date) - interval '18 months'
          and t.booked_at <= $1::date`,
       [asOf, NON_SPENDING_CATEGORY_IDS],
     ),
@@ -998,8 +1007,8 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
     getBusinessSalaryCapFromDatabase(),
     query<{ suggestion_key: string }>("select suggestion_key from ignored_suggestions where suggestion_type = 'income_candidate'"),
     query<{ event_key: string }>("select event_key from forecast_event_skips where occurrence_date >= $1::date - interval '1 day'", [asOf]),
-    query<{ id: string; label: string; amount: string; direction: "income" | "expense"; due_on: string; account_name: string | null }>(
-      `select p.id, p.label, p.amount::text, p.direction, to_char(p.due_on, 'YYYY-MM-DD') as due_on, a.name as account_name
+    query<{ id: string; label: string; amount: string; direction: "income" | "expense"; due_on: string; account_id: string | null; account_name: string | null }>(
+      `select p.id, p.label, p.amount::text, p.direction, to_char(p.due_on, 'YYYY-MM-DD') as due_on, p.account_id, a.name as account_name
        from planned_cash_events p
        left join accounts a on a.id = p.account_id
        where p.due_on >= $1::date
@@ -1018,6 +1027,7 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const openingBalance = paymentAccountsBalance(accounts);
   const accountFor = (label: string) => sourceAccounts.get(normalizedSupplierKey(label))?.accountLabel ?? "Rekening nog niet bepaald";
+  const accountIdFor = (label: string) => sourceAccounts.get(normalizedSupplierKey(label))?.accountId;
   const skippedEventKeys = new Set(skippedEventResult.rows.map((row) => row.event_key));
   const incomeReceivedToday = incomeHistoryResult.rows.some((row) => row.booked_on === asOf);
 
@@ -1044,14 +1054,16 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
   const incomeSources = [...plannedIncomes, ...inferredIncomes];
 
   // Coverage comes from payment accounts with at least one complete month (resolveSpendingCoverage).
-  const spendingTempo = estimateSpendingTempo({
+  const tempoInput = {
     asOf,
     categoryIds: variableCategoryResult.rows.map((row) => row.id),
     accounts: coverageAccountResult.rows.map((row) => ({ id: row.id, type: row.type, ownAccount: row.own_account, excludedFromImport: row.excluded_from_import, firstMonth: row.first_month })),
     transactions: spendingHistoryResult.rows
       .filter((row) => row.category_id && row.booked_on)
       .map((row) => ({ categoryId: row.category_id, date: row.booked_on, amount: Number(row.amount), oneOff: row.one_off })),
-  });
+  };
+  const spendingTempo = estimateSpendingTempo(tempoInput);
+  const seasonalFactorDetails = estimateSeasonalFactors(tempoInput);
 
   const sources: ProjectionSource[] = [
     ...incomeSources.map((income) => ({
@@ -1068,7 +1080,9 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
       confidence: income.confidence,
       evidenceCount: income.evidenceCount,
       accountLabel: accountFor(income.label),
+      accountId: accountIdFor(income.label),
       sourceHref: income.estimated ? `/transacties?q=${encodeURIComponent(income.label)}&kind=inkomen` : "/vaste-lasten#income-planning",
+      checkHref: "/vaste-lasten#income-planning",
     })),
     ...fixedExpenses.flatMap((expense) => {
       const date = expense.nextDueOn ? rollDateForward(expense.nextDueOn, expense.frequency, asOf) : expense.estimatedNextDueOn;
@@ -1089,7 +1103,9 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
         confidence,
         evidenceCount: expense.dueDateEvidenceCount ?? 0,
         accountLabel: accountFor(expense.supplier),
+        accountId: accountIdFor(expense.supplier),
         sourceHref: `/transacties?q=${encodeURIComponent(expense.supplier)}`,
+        checkHref: `/vaste-lasten#vaste-last-${expense.id}`,
       } as ProjectionSource, expense.installment);
       return limited ? [limited] : [];
     }),
@@ -1106,7 +1122,8 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
       status: "manual" as const,
       confidence: "high" as const,
       accountLabel: pot.accountId ? accountById.get(pot.accountId)?.name ?? "Spaarrekening" : "Rekening nog niet bepaald",
-      sourceHref: "/sparen",
+      accountId: pot.accountId ?? undefined,
+      sourceHref: "/vermogen",
     })),
     ...plannedEventResult.rows.map((event) => ({
       sourceType: "one_off" as const,
@@ -1119,6 +1136,7 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
       status: "manual" as const,
       confidence: "high" as const,
       accountLabel: event.account_name ?? "Rekening nog niet bepaald",
+      accountId: event.account_id ?? undefined,
       sourceHref: "/planning",
     })),
   ];
@@ -1127,6 +1145,8 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
     asOf,
     openingBalance,
     dailyVariableRate: spendingTempo.dailyVariableRate,
+    seasonalFactors: seasonalFactorMap(seasonalFactorDetails),
+    seasonalFactorDetails,
     limitedSpendingHistory: spendingTempo.limitedSpendingHistory,
     sources,
     skippedEventKeys,
@@ -1173,6 +1193,7 @@ export function forecastFromProjection(bundle: ForecastSourceBundle, projection:
     liquidityLimit: projection.bridge.liquidityLimit,
     uncertaintyMargin: projection.bridge.uncertaintyMargin,
     dailyVariableRate: projection.dailyVariableRate,
+    seasonalAdjustments: projection.seasonalAdjustments.filter((item) => item.inCycle),
     dailyAmount: projection.dailyAmount,
     nextIncome: nextIncome
       ? { label: nextIncome.label, amount: nextIncome.amount, date: nextIncome.date, estimated: nextIncome.estimated, status: nextIncome.status, confidence: nextIncome.confidence }
@@ -1189,6 +1210,7 @@ async function getDashboardCashflowForecast(): Promise<DashboardCashflowForecast
     asOf: bundle.asOf,
     openingBalance: bundle.openingBalance,
     dailyVariableRate: bundle.dailyVariableRate,
+    seasonalFactors: bundle.seasonalFactors,
     sources: bundle.sources,
     skippedEventKeys: bundle.skippedEventKeys,
     limitedSpendingHistory: bundle.limitedSpendingHistory,
@@ -2627,6 +2649,62 @@ export async function getFixedExpensesFromDatabase(): Promise<FixedExpense[]> {
   });
 }
 
+const FIXED_EXPENSE_SUPPLIER_KEY_SQL = (expression: string) => `regexp_replace(regexp_replace(lower(${expression}), '[^a-z0-9]+', '', 'g'), '(nederland)?(bv|nv)$', '')`;
+
+/**
+ * Latest three actual debits per active fixed expense, linked like everywhere else in the
+ * app (normalised counterparty = normalised supplier), without internal transfers and
+ * one-off postings, and the amount suggestions derived from them.
+ */
+export async function getFixedExpenseAmountSuggestionsFromDatabase(fixedExpenseId?: string): Promise<FixedExpenseAmountSuggestion[]> {
+  const result = await query<{ id: string; amount: string; debits: Array<{ date: string; amount: string }> | null }>(
+    `select f.id, f.amount::text,
+       (
+         select coalesce(json_agg(json_build_object('date', d.booked_on, 'amount', d.amount) order by d.booked_at desc, d.created_at desc), '[]'::json)
+         from (
+           select to_char(t.booked_at, 'YYYY-MM-DD') as booked_on, t.amount::text as amount, t.booked_at, t.created_at
+           from transactions t
+           where t.amount < 0
+             and t.kind <> 'interne_overboeking'
+             and t.internal_transfer_group is null
+             and not ${oneOffSql("t")}
+             and ${FIXED_EXPENSE_SUPPLIER_KEY_SQL("coalesce(t.counterparty, '')")} = ${FIXED_EXPENSE_SUPPLIER_KEY_SQL("f.supplier")}
+             and t.booked_at <= current_date
+           order by t.booked_at desc, t.created_at desc
+           limit ${AMOUNT_SUGGESTION_EVIDENCE_DEBITS}
+         ) d
+       ) as debits
+     from fixed_expenses f
+     where f.valid_to is null
+       and ($1::text is null or f.id = $1)
+     order by f.supplier`,
+    [fixedExpenseId ?? null],
+  );
+  return result.rows.flatMap((row) => {
+    const suggestion = suggestFixedExpenseAmount({
+      fixedExpenseId: row.id,
+      current: Number(row.amount),
+      debits: (row.debits ?? []).map((debit) => ({ date: debit.date, amount: Number(debit.amount) })),
+    });
+    return suggestion ? [suggestion] : [];
+  });
+}
+
+/**
+ * Apply the current amount suggestion: amount = suggested, previous_amount = the old amount.
+ * The suggestion is recomputed here, so a stale or tampered form never sets an amount.
+ */
+export async function applyFixedExpenseAmountSuggestionRecord(fixedExpenseId: string) {
+  const [suggestion] = await getFixedExpenseAmountSuggestionsFromDatabase(fixedExpenseId);
+  if (!suggestion) return undefined;
+  const updated = await query(
+    `update fixed_expenses set previous_amount = amount, amount = $2
+     where id = $1 and valid_to is null and amount = $3`,
+    [fixedExpenseId, suggestion.suggested, suggestion.current],
+  );
+  return updated.rowCount ? suggestion : undefined;
+}
+
 export async function getRecurringIncomesFromDatabase(): Promise<RecurringIncome[]> {
   const result = await query<RecurringIncomeRow>(
     `select id, label, amount::text, frequency, to_char(next_expected_on, 'YYYY-MM-DD') as next_expected_on
@@ -2695,8 +2773,49 @@ export async function skipForecastEvent(input: { eventKey: string; label: string
   );
 }
 
+/**
+ * Replaces one forecast occurrence by a one-off with another amount: skip and add in one transaction.
+ * The skip remembers its replacement, so "Terugzetten" removes both (and a second override replaces
+ * the first one-off instead of adding another). The one-off takes over the source's account if known.
+ */
+export async function overrideForecastEventRecord(input: { eventKey: string; label: string; occurrenceDate: string; amount: number; direction: "income" | "expense"; accountId?: string }) {
+  const plannedId = stableId("planned_event", `${input.label}|${input.occurrenceDate}|${Date.now()}`);
+  const client = await getPool().connect();
+  try {
+    await client.query("begin");
+    await client.query(
+      `delete from planned_cash_events
+       where id = (select replacement_planned_event_id from forecast_event_skips where event_key = $1)`,
+      [input.eventKey],
+    );
+    await client.query(
+      `insert into planned_cash_events (id, label, amount, direction, due_on, account_id)
+       values ($1, $2, $3, $4, $5::date, (select id from accounts where id = $6))`,
+      [plannedId, input.label, input.amount, input.direction, input.occurrenceDate, input.accountId ?? null],
+    );
+    await client.query(
+      `insert into forecast_event_skips (id, event_key, label, occurrence_date, replacement_planned_event_id)
+       values ($1, $2, $3, $4::date, $5)
+       on conflict (event_key) do update set label = excluded.label, replacement_planned_event_id = excluded.replacement_planned_event_id`,
+      [stableId("forecast_skip", input.eventKey), input.eventKey, input.label, input.occurrenceDate, plannedId],
+    );
+    await client.query("commit");
+    return plannedId;
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Undoes a skip; for an override ("Deze keer ander bedrag") the replacing one-off is removed too. */
 export async function restoreForecastEvent(eventKey: string) {
-  await query("delete from forecast_event_skips where event_key = $1", [eventKey]);
+  await query(
+    `with removed as (delete from forecast_event_skips where event_key = $1 returning replacement_planned_event_id)
+     delete from planned_cash_events where id in (select replacement_planned_event_id from removed where replacement_planned_event_id is not null)`,
+    [eventKey],
+  );
 }
 
 export async function getForecastSourceAccountsFromDatabase() {
@@ -2965,6 +3084,8 @@ export async function importBankDataset(dataset: FinanceDataset): Promise<Import
     const duplicateFile = importInsert.rowCount === 0;
     const accountIdsByImportId = new Map<string, string>();
     const excludedAccountIds = new Set<string>();
+    // Import accounts whose file had no balance: recomputed from all transactions below.
+    const inferredBalanceAccountIds = new Set<string>();
 
     for (const account of dataset.accounts) {
       const alias = normalizeAccountAlias(account.iban);
@@ -3020,7 +3141,9 @@ export async function importBankDataset(dataset: FinanceDataset): Promise<Import
         continue;
       }
 
-      if (account.balanceDate && accountResult.balance_source === "import") {
+      if (account.balanceInferred && accountResult.balance_source === "import") {
+        inferredBalanceAccountIds.add(accountResult.account_id);
+      } else if (account.balanceDate && accountResult.balance_source === "import") {
         await client.query(
           `insert into account_balance_observations (id, account_id, observed_on, balance, source, import_id)
            values ('balance_' || md5($1 || '|' || $2 || '|import'), $1, $2::date, $3, 'import', $4)
@@ -3088,6 +3211,23 @@ export async function importBankDataset(dataset: FinanceDataset): Promise<Import
       await resetOrphanedInternalTransfers(client);
       await reclassifyUnbalancedInternalBankCosts(client);
       await syncSavingsPotsFromTransactionsWithClient(client);
+    }
+    if (inferredBalanceAccountIds.size) {
+      // Without a balance in the file, only opening_balance + ALL transactions of the account is
+      // right (a partial export would otherwise set the balance to the sum of just that file).
+      await refreshImportAccountBalances(client, [...inferredBalanceAccountIds]);
+      await client.query(
+        `insert into account_balance_observations (id, account_id, observed_on, balance, source, import_id)
+         select 'balance_' || md5(a.id || '|' || to_char(a.balance_date, 'YYYY-MM-DD') || '|import'), a.id, a.balance_date, a.balance, 'import', $2
+         from accounts a
+         where a.id = any($1::text[])
+           and a.balance_source = 'import'
+           and not a.excluded_from_import
+           and a.balance_date is not null
+         on conflict (account_id, observed_on, source)
+         do update set balance = excluded.balance, observed_at = now(), import_id = excluded.import_id`,
+        [[...inferredBalanceAccountIds], importId],
+      );
     }
     await refreshManualAccountBalances(client);
 

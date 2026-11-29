@@ -23,7 +23,7 @@ test("veilig te besteden reconcileert tot op de cent; het saldo telt niet mee", 
   });
 
   assert.equal(result.contractVersion, FINANCIAL_CONTRACT_VERSION);
-  assert.equal(FINANCIAL_CONTRACT_VERSION, "3.1.0");
+  assert.equal(FINANCIAL_CONTRACT_VERSION, "3.2.0");
   assert.equal(result.bridge.cycleSurplus, 411.91);
   assert.equal(result.safeToSpend, 406.91);
   assert.equal(result.limitedBy, "income");

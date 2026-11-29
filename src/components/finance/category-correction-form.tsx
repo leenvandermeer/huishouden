@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { Select } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -41,8 +41,9 @@ export function CategoryCorrectionForm({
 }: CategoryCorrectionFormProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const selectRef = useRef<HTMLSelectElement>(null);
-  const selectId = `category-${transactionId}`;
-  const ruleId = `rule-${transactionId}`;
+  const baseId = useId();
+  const selectId = `${baseId}-category`;
+  const ruleId = `${baseId}-rule`;
   const suggestedCategory = !categoryId && suggestedCategoryId ? categories.find((category) => category.id === suggestedCategoryId) : undefined;
   const counterpartyLabel = counterparty.trim();
   const [saveRule, setSaveRule] = useState(false);
@@ -57,7 +58,7 @@ export function CategoryCorrectionForm({
       <input type="hidden" name="rulePattern" value={rulePattern} />
       <input type="hidden" name="ruleScope" value={ruleScope} />
       {suggestedCategory ? (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-[var(--color-brand-subtle)] px-2 py-1 text-[0.68rem] text-brand">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-l-2 border-brand py-0.5 pl-2 text-[0.68rem] text-brand">
           <span><strong>Voorstel {suggestionScore != null ? `${suggestionScore}% ` : ""}</strong>{suggestedCategory.name}{suggestionReason ? ` · ${suggestionReason}` : ""}</span>
           <button
             type="button"

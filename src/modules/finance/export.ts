@@ -1,4 +1,5 @@
-import { query } from "@/server/db/pool";
+import { types as pgTypes, type CustomTypesConfig } from "pg";
+import { getPool } from "@/server/db/pool";
 import { encodeExcelCsv } from "@/lib/csv";
 import { FINANCIAL_CONTRACT_VERSION } from "./financial-contract";
 import { CSV_PRODUCT_VERSION } from "./csv-product-contract";
@@ -29,7 +30,7 @@ const tableQueries = {
   fixed_expenses: "select id, supplier, category_id, amount, previous_amount, frequency, next_due_on, valid_from, valid_to, created_at from fixed_expenses order by supplier",
   recurring_incomes: "select id, label, amount, frequency, next_expected_on, valid_from, valid_to, created_at, updated_at from recurring_incomes order by label",
   planned_cash_events: "select id, label, amount, direction, due_on, account_id, created_at, updated_at from planned_cash_events order by due_on, label",
-  forecast_event_skips: "select id, event_key, label, occurrence_date, created_at from forecast_event_skips order by occurrence_date, label",
+  forecast_event_skips: "select id, event_key, label, occurrence_date, replacement_planned_event_id, created_at from forecast_event_skips order by occurrence_date, label",
   report_signal_statuses: "select period_type, period, signal_id, status, updated_by, updated_at from report_signal_statuses order by period_type, period desc, signal_id",
   ignored_suggestions: "select id, suggestion_type, suggestion_key, label, reason, created_at from ignored_suggestions order by created_at desc",
   categorization_rules: "select id, pattern, match_scope, category_id, kind, created_from_transaction_id, active, created_at, min_amount, max_amount from categorization_rules order by active desc, created_at desc",
@@ -37,11 +38,29 @@ const tableQueries = {
   audit_log: "select id, actor_user_id, event_type, entity_type, entity_id, details, created_at from audit_log order by created_at desc",
 } as const;
 
+/** PostgreSQL type OID for `date`. */
+export const PG_DATE_OID = 1082;
+
+/**
+ * Type parsers for the export path only. `date` columns stay the literal
+ * 'YYYY-MM-DD' string from PostgreSQL instead of a JS Date at local midnight,
+ * which `toISOString()` would shift a day back on servers east of UTC. The
+ * global pg parser is left untouched because the rest of the app relies on
+ * Date objects for these columns.
+ */
+export const exportTypeParsers: CustomTypesConfig = {
+  getTypeParser: ((oid: number, format?: "text" | "binary") => {
+    if (oid === PG_DATE_OID && format !== "binary") return (value: string) => value;
+    return pgTypes.getTypeParser(oid, format as "text");
+  }) as CustomTypesConfig["getTypeParser"],
+};
+
 export async function getExportSnapshot(format: ExportFormat) {
+  const pool = getPool();
   const data = Object.fromEntries(
     await Promise.all(
       Object.entries(tableQueries).map(async ([table, sql]) => {
-        const result = await query(sql);
+        const result = await pool.query({ text: sql, types: exportTypeParsers });
         return [table, result.rows.map(normalizeRow)];
       }),
     ),
@@ -79,9 +98,11 @@ export function toTransactionCsv(snapshot: Awaited<ReturnType<typeof getExportSn
   return encodeExcelCsv([...manifestRows, headers, ...rows]);
 }
 
-function normalizeRow(row: Record<string, unknown>) {
+export function normalizeRow(row: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => {
+      // Only timestamptz values arrive as Date here (dates stay strings via
+      // exportTypeParsers); an instant is safe to write as ISO.
       if (value instanceof Date) return [key, value.toISOString()];
       return [key, value];
     }),

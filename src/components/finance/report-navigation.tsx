@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { reportDestinations, type HubReportDestination, type ReportDestinationId } from "@/lib/report-destinations";
+import { isHubReportDestination, reportDestinations, type HubReportDestination, type ReportDestinationId } from "@/lib/report-destinations";
 
 export type { ReportDestinationId } from "@/lib/report-destinations";
 
@@ -16,9 +16,10 @@ export function ReportNavigation({ active = "overview", onSelect }: { active?: R
       {reportDestinations.map((destination) => {
         const current = destination.id === active;
         const className = `${tabClass} ${current ? activeClass : idleClass}`;
-        if (onSelect && destination.id !== "month") {
+        if (onSelect && isHubReportDestination(destination.id)) {
+          const id = destination.id;
           return (
-            <button key={destination.id} type="button" className={`${className} cursor-pointer bg-transparent`} aria-current={current ? "page" : undefined} onClick={() => onSelect(destination.id)}>
+            <button key={destination.id} type="button" className={`${className} cursor-pointer bg-transparent`} aria-current={current ? "page" : undefined} onClick={() => onSelect(id)}>
               {destination.label}
             </button>
           );

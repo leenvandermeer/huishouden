@@ -176,6 +176,9 @@ export function parseBankCsv(buffer: Buffer, options: BankImportOptions): Financ
       type: options.accountType ?? inferAccountType(account),
       balance: balancePoint?.balance ?? 0,
       balanceDate: balancePoint?.date,
+      // No balance in the file: the sum of only this file's rows is a placeholder; the
+      // repository recomputes opening_balance + all transactions after saving.
+      balanceInferred: !importedBalance || undefined,
       ownAccount: true,
       excluded_from_import: false,
       lastImportAt: new Date().toISOString(),

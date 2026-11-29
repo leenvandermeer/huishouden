@@ -155,7 +155,7 @@ for (let cursor = new Date(start); cursor <= today; cursor.setUTCMonth(cursor.ge
   add(ymd(year, month, 26), "Basic-Fit", "Lidmaatschap 2 personen", -59.98, "kleding-sport");
   add(ymd(year, month, 5), "Voetbalvereniging SVO", "Contributie jeugd", -21.5, "kinderen-opleiding");
   add(ymd(year, month, 5), "Zwemschool De Spetter", "Zwemles", -48.0, "kinderen-opleiding");
-  if (month !== 7) add(ymd(year, month, 4), "Kinderopvang De Vlinder", "BSO eigen bijdrage", -212.4, "kinderen-opleiding");
+  if (month !== 7) add(ymd(year, month, 4), "Kinderopvang De Vlinder", "BSO eigen bijdrage", year > 2026 || (year === 2026 && month >= 9) ? -220.0 : -212.4, "kinderen-opleiding"); // price rise from October 2026: shows an amount suggestion on /vaste-lasten
   add(ymd(year, month, 1), "Sem", "Zakgeld", -15.0, "zakgeld", { counterAccount: "NL00RABO0312456790" });
   add(ymd(year, month, 1), "Noor", "Zakgeld", -10.0, "zakgeld", { counterAccount: "NL00RABO0312456791" });
 

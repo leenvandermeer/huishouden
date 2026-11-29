@@ -32,7 +32,7 @@ Kolommen: `date`, `account`, `account_iban`, `counterparty`, `counter_account`, 
 
 ## Reconciliatie Vandaag
 
-De som is exact (rekencontract 3.1.0); alleen de regels `addition` en `deduction` tellen op tot `result`:
+De som is exact (rekencontract 3.2.0); alleen de regels `addition` en `deduction` tellen op tot `result`:
 
 ```text
   Inkomsten deze cyclus                         (addition)
@@ -50,6 +50,10 @@ Het saldo op de betaalrekeningen ("Op je betaalrekeningen (buffer, telt niet mee
 ## Vermogen
 
 De export bevat dezelfde samenvatting als het scherm: direct beschikbaar, gereserveerd, lange termijn, schulden en netto vermogen. Iedere rekeningregel vermeldt type, groep, saldo, peildatum, saldobron, kwaliteitsstatus, saldoverschil, laatste import en laatste transactie. Schulden worden als negatieve rekeningstand opgenomen; interne overboekingen veranderen het netto totaal niet.
+
+## Rekencontract 3.2.0
+
+Sinds 3.2.0 `# calculation_contract;3.2.0`. Kolommen en regels blijven gelijk. De regel "Dagelijkse uitgaven" bevat de seizoensfactor per dag; heeft een maand in de cyclus een factor ≠ 1, dan vermeldt de filtersregel `seasonal=<YYYY-MM>:<factor>` (meerdere maanden met komma's). `daily_rate` blijft het gewone tempo zonder factor. In de Vooruit-CSV bevat de wekelijkse regel "Dagelijkse uitgaven (geschat)" de som van de dagbedragen inclusief factor.
 
 ## Rekencontract 3.1.0
 

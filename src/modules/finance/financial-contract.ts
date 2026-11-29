@@ -1,5 +1,5 @@
 /** Version of the shared financial definitions and equations used by UI and exports. */
-export const FINANCIAL_CONTRACT_VERSION = "3.1.0";
+export const FINANCIAL_CONTRACT_VERSION = "3.2.0";
 
 /** The forecast horizon covers at least this many days ... */
 export const MINIMUM_HORIZON_DAYS = 31;

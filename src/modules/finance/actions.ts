@@ -13,6 +13,7 @@ import {
   archiveCategorizationRule,
   archiveCategory,
   archiveFixedExpense,
+  applyFixedExpenseAmountSuggestionRecord,
   bulkUpdateTransactionCategory,
   classifyFixedExpenseTransactions,
   createAccountRecord,
@@ -27,6 +28,7 @@ import {
   savePlannedCashEvent,
   deletePlannedCashEvent,
   skipForecastEvent,
+  overrideForecastEventRecord,
   restoreForecastEvent,
   toggleAccountImportExclusion,
   updateAccountDetails,
@@ -146,7 +148,6 @@ export async function rollbackImport(formData: FormData) {
   revalidatePath("/rapportages");
   revalidatePath("/rekeningen");
   revalidatePath("/vermogen");
-  revalidatePath("/sparen");
   redirect(`/importeren?status=import-teruggedraaid&deleted=${result.deletedTransactions}`);
 }
 
@@ -171,7 +172,36 @@ export async function saveFixedExpense(formData: FormData) {
   revalidatePath("/dashboard");
   revalidatePath("/transacties");
   revalidatePath("/vaste-lasten");
+  revalidatePath("/planning");
   revalidatePath("/rapportages");
+}
+
+/**
+ * Set a fixed expense to its suggested amount (median of the latest two debits); the old
+ * amount becomes previous_amount. Readonly users are refused by requireMutableUser.
+ */
+export async function applyFixedExpenseAmountSuggestion(fixedExpenseId: string) {
+  const user = await requireMutableUser();
+  if (typeof fixedExpenseId !== "string" || !fixedExpenseId) return { applied: false as const };
+  const suggestion = await applyFixedExpenseAmountSuggestionRecord(fixedExpenseId);
+  if (!suggestion) return { applied: false as const };
+  await writeAuditLog({
+    actorUserId: user.id,
+    eventType: "fixed_expense.amount_suggestion_applied",
+    entityType: "fixed_expense",
+    entityId: fixedExpenseId,
+    details: { previousAmount: suggestion.current, amount: suggestion.suggested, evidence: suggestion.evidence },
+  });
+  revalidatePath("/");
+  revalidatePath("/dashboard");
+  revalidatePath("/planning");
+  revalidatePath("/vaste-lasten");
+  return { applied: true as const, amount: suggestion.suggested };
+}
+
+/** Form wrapper for `applyFixedExpenseAmountSuggestion` (field `fixedExpenseId`). */
+export async function applyFixedExpenseAmountSuggestionForm(formData: FormData) {
+  await applyFixedExpenseAmountSuggestion(String(formData.get("fixedExpenseId") ?? ""));
 }
 
 export async function deleteFixedExpense(formData: FormData) {
@@ -217,7 +247,7 @@ export async function saveBusinessSalaryCapSetting(formData: FormData) {
 
   await saveBusinessSalaryCap({ cap, userId: user.id });
   await writeAuditLog({ actorUserId: user.id, eventType: "settings.business_salary_cap_changed", entityType: "app_setting", entityId: "business_salary_cap", details: { cap } });
-  for (const path of ["/instellingen", "/rapportages", "/inzicht", "/dashboard", "/planning", "/vaste-lasten"]) revalidatePath(path);
+  for (const path of ["/beheer", "/rapportages", "/inzicht", "/dashboard", "/planning", "/vaste-lasten"]) revalidatePath(path);
 }
 
 export async function deleteRecurringIncome(formData: FormData) {
@@ -545,6 +575,22 @@ export async function skipOneForecastOccurrence(formData: FormData) {
   revalidatePath("/dashboard");
 }
 
+/** "Deze keer ander bedrag": skips this occurrence and adds a linked one-off with the same label, date and account. */
+export async function overrideForecastOccurrence(formData: FormData) {
+  const user = await requireMutableUser();
+  const eventKey = String(formData.get("eventKey") ?? "");
+  const label = String(formData.get("label") ?? "").trim();
+  const occurrenceDate = parseOptionalDate(formData.get("occurrenceDate"));
+  const amount = parseAmount(formData.get("amount"));
+  const direction = formData.get("direction") === "income" ? "income" : "expense";
+  const accountId = String(formData.get("accountId") ?? "").trim() || undefined;
+  if (!eventKey || !label || !occurrenceDate || amount <= 0) return;
+  const plannedId = await overrideForecastEventRecord({ eventKey, label, occurrenceDate, amount, direction, accountId });
+  await writeAuditLog({ actorUserId: user.id, eventType: "forecast_event.overridden", entityType: "forecast_event", entityId: eventKey, details: { label, occurrenceDate, amount, direction, accountId: accountId ?? null, plannedEventId: plannedId } });
+  revalidatePath("/planning");
+  revalidatePath("/dashboard");
+}
+
 export async function makeForecastEventOneOff(formData: FormData) {
   const user = await requireMutableUser();
   const sourceType = String(formData.get("sourceType") ?? "");
@@ -592,5 +638,5 @@ export async function toggleAccountExcludeFromImport(formData: FormData) {
   revalidatePath("/transacties");
   revalidatePath("/categoriseren");
   revalidatePath("/rapportages");
-  revalidatePath("/sparen");
+  revalidatePath("/vermogen");
 }

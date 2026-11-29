@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { PageHeader, StatusBadge } from "@/components/ui";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/modules/auth/service";
 import { getProductHealth } from "@/modules/finance/product-health";
 
 export default async function ProductStatusPage() {
-  await requireUser();
+  const user = await requireUser();
+  if (user.role === "readonly") redirect("/beheer");
   const health = await getProductHealth();
   const healthy = health.errorsLast7Days === 0 && health.missingSourceSignalsLast7Days === 0;
 
@@ -50,7 +52,7 @@ export default async function ProductStatusPage() {
         </div>
         <div className="grid border-t border-[var(--color-text)] md:grid-cols-2 md:gap-x-8">
           <StatusLink href="/vaste-lasten#income-planning" title="Brongegevens controleren" description="Bevestig inkomen en vaste betalingen als er signalen ontbreken." />
-          <StatusLink href="/audit" title="Wijzigingen bekijken" description="Controleer welke correcties, imports en exports zijn uitgevoerd." />
+          <StatusLink href="/exporteren#wijzigingen" title="Wijzigingen bekijken" description="Controleer welke correcties, imports en exports zijn uitgevoerd." />
         </div>
       </section>
     </>

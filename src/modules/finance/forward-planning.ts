@@ -1,4 +1,4 @@
-import { addDays, projectCashflow, type CashflowProjection, type ProjectedEvent, type ProjectionSource, type ProjectionSourceType } from "./cashflow-projection";
+import { addDays, dailyVariableCents, projectCashflow, variableRateCents, type CashflowProjection, type ProjectedEvent, type ProjectionSource, type ProjectionSourceType } from "./cashflow-projection";
 
 export type ForwardSourceType = ProjectionSourceType | "variable";
 
@@ -28,7 +28,11 @@ export interface ForwardPlanningModel {
   limitedBy: CashflowProjection["limitedBy"];
   lowPoint: CashflowProjection["lowPoint"];
   horizon: CashflowProjection["horizon"];
+  /** Projected balance per day through `endDate`. */
+  days: Array<{ date: string; beforeIncome: number; end: number }>;
   dailyVariableRate: number;
+  /** Months within the chosen days with a seasonal factor ≠ 1 (rekencontract 3.2). */
+  seasonalAdjustments: CashflowProjection["seasonalAdjustments"];
   dailyAmount?: number;
   bridge: CashflowProjection["bridge"];
   /** Serializable projection input, so a scenario can re-run the same engine. */
@@ -36,6 +40,7 @@ export interface ForwardPlanningModel {
     sources: ForwardPlanningSource[];
     skippedEventKeys: string[];
     dailyVariableRate: number;
+    seasonalFactors: Record<string, number>;
     limitedSpendingHistory: boolean;
   };
 }
@@ -47,6 +52,7 @@ export function buildForwardPlanning(input: {
   sources: ForwardPlanningSource[];
   skippedEventKeys?: Set<string>;
   dailyVariableRate?: number;
+  seasonalFactors?: Record<string, number>;
   limitedSpendingHistory?: boolean;
 }): ForwardPlanningModel {
   const endDate = addDays(input.asOf, input.horizonDays);
@@ -55,6 +61,7 @@ export function buildForwardPlanning(input: {
     asOf: input.asOf,
     openingBalance: input.openingBalance,
     dailyVariableRate,
+    seasonalFactors: input.seasonalFactors,
     sources: input.sources,
     skippedEventKeys: input.skippedEventKeys,
     limitedSpendingHistory: input.limitedSpendingHistory,
@@ -62,7 +69,7 @@ export function buildForwardPlanning(input: {
   });
   const days = projection.days.filter((day) => day.date <= endDate);
   const dayByDate = new Map(days.map((day) => [day.date, day]));
-  const variableEvents = weeklyVariableEvents(input.asOf, endDate, projection.dailyVariableRate, dayByDate);
+  const variableEvents = weeklyVariableEvents(input.asOf, endDate, projection.dailyVariableRate, input.seasonalFactors, dayByDate);
   const events: ForwardPlanningEvent[] = [...projection.events.filter((event) => event.date <= endDate), ...variableEvents]
     .sort((a, b) => a.date.localeCompare(b.date) || rank(a) - rank(b) || a.label.localeCompare(b.label, "nl"));
   const lowest = days.reduce((low, day) => (day.beforeIncome < low.beforeIncome ? day : low), days[0]);
@@ -91,13 +98,16 @@ export function buildForwardPlanning(input: {
     limitedBy: projection.limitedBy,
     lowPoint: projection.lowPoint,
     horizon: projection.horizon,
+    days,
     dailyVariableRate: projection.dailyVariableRate,
+    seasonalAdjustments: projection.seasonalAdjustments.filter((item) => `${item.month}-01` <= endDate),
     dailyAmount: projection.dailyAmount,
     bridge: projection.bridge,
     projection: {
       sources: input.sources,
       skippedEventKeys: Array.from(input.skippedEventKeys ?? []),
       dailyVariableRate,
+      seasonalFactors: input.seasonalFactors ?? {},
       limitedSpendingHistory: Boolean(input.limitedSpendingHistory),
     },
   };
@@ -113,19 +123,21 @@ function rank(event: ForwardPlanningEvent) {
  * The ordinary daily spending is subtracted day by day in the projection; the
  * planning list shows it as one line per week, dated on the last day of the week.
  */
-function weeklyVariableEvents(asOf: string, endDate: string, rate: number, dayByDate: Map<string, { beforeIncome: number }>): ForwardPlanningEvent[] {
+function weeklyVariableEvents(asOf: string, endDate: string, rate: number, seasonalFactors: Record<string, number> | undefined, dayByDate: Map<string, { beforeIncome: number }>): ForwardPlanningEvent[] {
   if (rate <= 0) return [];
-  const totals = new Map<string, { last: string; days: number }>();
+  const rateCents = variableRateCents(rate);
+  const totals = new Map<string, { last: string; cents: number }>();
   for (let date = addDays(asOf, 1); date <= endDate; date = addDays(date, 1)) {
     const key = mondayOfWeek(date);
     const current = totals.get(key);
-    totals.set(key, { last: date, days: (current?.days ?? 0) + 1 });
+    // Same per-day amount as the projection, including the seasonal factor of the day's month.
+    totals.set(key, { last: date, cents: (current?.cents ?? 0) + dailyVariableCents(rateCents, seasonalFactors, date) });
   }
   return Array.from(totals.entries()).map(([key, week]) => ({
     sourceType: "variable" as const,
     sourceId: "daily-spending",
     label: VARIABLE_SPENDING_LABEL,
-    amount: roundMoney(rate * week.days),
+    amount: week.cents / 100,
     direction: "expense" as const,
     date: week.last,
     nominalDate: week.last,

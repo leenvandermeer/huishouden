@@ -61,7 +61,8 @@ test("gefilterde transactie-export bewaart filters, sortering en bronvelden", ()
 
 test("Vandaag-CSV reconcileert exact met veilig te besteden; het saldo is alleen informatie", () => {
   const forecast: DashboardCashflowForecast = {
-    calculationVersion: "3.1.0",
+    calculationVersion: "3.2.0",
+    seasonalAdjustments: [],
     asOf: "2026-09-21",
     horizon: { date: "2026-10-24", reason: "income_cycle" },
     horizonDays: 33,
@@ -92,7 +93,7 @@ test("Vandaag-CSV reconcileert exact met veilig te besteden; het saldo is alleen
   assert.match(csv, /"Over van je inkomen";611,91/);
   assert.match(csv, /"Beperkt door laagste saldo op 2026-09-27";-215,26/);
   assert.match(csv, /"info";"2026-09-21";"Op je betaalrekeningen \(buffer, telt niet mee\)";684,74/);
-  assert.match(csv, /"# calculation_contract";"3\.1\.0"/);
+  assert.match(csv, /"# calculation_contract";"3\.2\.0"/);
   // Only addition and deduction rows add up to the result; the balance is not one of them.
   const amount = (line: string) => Number(line.split(";")[3].replaceAll('"', "").replace(",", "."));
   const lines = csv.split(/\r?\n/);
@@ -118,10 +119,11 @@ test("rapportexport benoemt maand, kwartaal en jaar correct", () => {
 });
 
 test("alle rapportbestemmingen hebben een vaste, herlaadbare URL", () => {
-  assert.deepEqual(reportDestinations.map(({ id }) => id), ["overview", "trends", "year", "forecast", "month"]);
-  for (const destination of reportDestinations.filter((item) => item.id !== "month")) {
+  assert.deepEqual(reportDestinations.map(({ id }) => id), ["overview", "trends", "year", "month", "vermogen"]);
+  for (const destination of reportDestinations.filter((item) => item.id !== "month" && item.id !== "vermogen")) {
     assert.match(destination.href, new RegExp(`rapport=${destination.slug}#${destination.slug}$`));
     assert.equal(parseReportSlug(destination.slug), destination.id);
   }
   assert.equal(parseReportSlug("onbekend"), "overview");
+  assert.equal(parseReportSlug("verwachting"), "overview");
 });

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Landmark, ShieldCheck } from "lucide-react";
+import { ArrowRight, ShieldCheck } from "lucide-react";
 import { ButtonLink, PageHeader, StatusBadge } from "@/components/ui";
 import { BalanceHistoryChart } from "@/components/finance/balance-history-chart";
 import { formatCurrency, formatDate, formatMonthLabel } from "@/lib/format";
@@ -94,13 +94,6 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
         </aside>
         </div>
       </section>
-
-      {account.type === "spaarrekening" ? (
-        <section className="mb-8 flex flex-wrap items-center justify-between gap-4 border border-border bg-[var(--color-panel-strong)] p-5">
-          <span className="flex items-center gap-3"><Landmark aria-hidden="true" size={18} className="shrink-0 text-[var(--color-text-muted)]" /><span><strong className="block text-sm font-medium text-[var(--color-text)]">Spaarrekening als bankboek</strong><small className="mt-0.5 block text-[var(--color-text-muted)]">Bekijk de bij- en afschrijvingen die deze bankstand verklaren.</small></span></span>
-          <ButtonLink href="/sparen" variant="secondary" size="sm">Spaarmutaties</ButtonLink>
-        </section>
-      ) : null}
 
       <section className="mb-8">
         <div className="section-head">

@@ -72,7 +72,7 @@ npm run user:set-password -- gebruiker@example.nl
 | `npm test` | Geautomatiseerde tests |
 | `npm run build` | Productiebuild |
 | `npm run forecast:audit` | Alleen-lezen forecastcontrole op de geconfigureerde database, inclusief scherm/CSV-reconciliatie |
-| `npm run release:check` | Alle bovenstaande controles, migraties en deploy-/rollbackguards |
+| `npm run release:check` | Alle bovenstaande controles, migraties en deploy-/rollbackguards, inclusief de controle dat `deploy.sh` vóór de migraties een database-back-up maakt |
 
 UX-controles gebruiken zelf ingestelde `UX_TEST_EMAIL`, `UX_TEST_PASSWORD` en `UX_TEST_ACCOUNT_ID`; er is geen vast testaccount. Voer tests die gegevens wijzigen uit in een eigen testomgeving.
 
@@ -94,7 +94,18 @@ git push origin main
 bash scripts/deploy-remote.sh --confirm-production
 ```
 
-De deploy vereist een schone lokale checkout waarvan de commit gelijk is aan `main` op de repository. De server maakt een broncodesnapshot, haalt de gecontroleerde commit op en stopt bij gewijzigde tracked productiecode. Vervolgens worden migraties uitgevoerd en wordt de app gebouwd en herstart. Het script toont de commit en het rollbackpunt.
+De deploy vereist een schone lokale checkout waarvan de commit gelijk is aan `main` op de repository. De server maakt een broncodesnapshot, haalt de gecontroleerde commit op en stopt bij gewijzigde tracked productiecode. Daarna maakt `deploy.sh` een database-back-up, voert de migraties uit en bouwt en herstart de app. Het script toont de commit, het pad van de database-back-up en het rollbackpunt.
+
+### Database-back-up bij iedere deploy
+
+Vóór de migraties maakt `scripts/deploy.sh` op de server een `pg_dump -Fc` van de productiedatabase via de postgres-container:
+
+```bash
+docker exec huishouden-postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+  > backups/pre-deploy-<commit>-<UTC-tijdstip>.dump
+```
+
+`<commit>` is de korte hash van de commit die wordt gedeployed; het bestand bevat dus de toestand vlak vóór de migraties van die commit. De deploy stopt vóór de migraties als de dump faalt of leeg is. De map `backups/` staat buiten Git en buiten de broncodesnapshot en is alleen leesbaar voor de servergebruiker. Van de bestanden `pre-deploy-*.dump` blijven de laatste 10 bewaard (op tijdstip); oudere worden opgeruimd. Handmatige back-ups met een andere naam blijven staan. `DEPLOY_BACKUP_KEEP` in `infra/.env.prod` kan het aantal aanpassen. Terugzetten staat onder [Rollback](#rollback) en in [Back-up en herstel](back-up-en-herstel.md#database-dump-bij-deploy).
 
 De lokale, vooraf gekozen commit blijft bepalend: `deploy.sh` voert geen ongecontroleerde `git pull` uit. Een andere branch of niet-gepushte wijziging wordt niet stilzwijgend gedeployed.
 
@@ -120,6 +131,18 @@ bash scripts/rollback-remote.sh --confirm-production <release-id>
 Een Git-snapshot bevat naast het broncodearchief een `.commit`-bestand met de vorige commit. De rollback checkt die commit uit en bouwt opnieuw, zonder de nieuwste branch op te halen. Een historische snapshot van vóór Git zonder `.commit` wordt door deze opdracht geweigerd.
 
 Rollback herstelt applicatiecode en wijzigt geen financiële gegevens. Databasewijzigingen blijven bestaan; migraties moeten daarmee rekening houden. Valideer de applicatie opnieuw na herstel. Een back-up van financiële gegevens heeft een aparte [herstelprocedure](back-up-en-herstel.md).
+
+`--list` toont naast de codesnapshots ook de database-dumps van vóór iedere deploy. Moet ook de database terug naar de toestand van vóór een mislukte deploy, zet dan op de server de dump van die deploy terug:
+
+```bash
+cd "$DEPLOY_DIR"
+docker compose --env-file infra/.env.prod --profile app stop app
+docker exec -i huishouden-postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --single-transaction' \
+  < backups/pre-deploy-<commit>-<UTC-tijdstip>.dump
+docker compose --env-file infra/.env.prod --profile app start app
+```
+
+Gegevens die na die deploy zijn ingevoerd gaan daarbij verloren. Een rollback draait `deploy.sh` opnieuw en maakt dus zelf eerst een nieuwe dump van de huidige toestand.
 
 ## Migraties
 

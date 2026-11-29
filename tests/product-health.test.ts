@@ -12,6 +12,10 @@ test("productidentiteit beschrijft het huishoudboekje", () => {
 test("oude hoofdroutes houden een tijdelijke, niet-destructieve bestemming", () => {
   assert.deepEqual(LEGACY_ROUTE_REDIRECTS.find((item) => item.source === "/analyse")?.destination, "/inzicht?rapport=trends");
   assert.deepEqual(LEGACY_ROUTE_REDIRECTS.find((item) => item.source === "/geldplanning")?.destination, "/planning");
+  assert.equal(LEGACY_ROUTE_REDIRECTS.find((item) => item.source === "/scenario")?.destination, "/planning");
+  assert.equal(LEGACY_ROUTE_REDIRECTS.find((item) => item.source === "/sparen")?.destination, "/vermogen");
+  assert.equal(LEGACY_ROUTE_REDIRECTS.find((item) => item.source === "/instellingen")?.destination, "/beheer#weergave");
+  assert.equal(LEGACY_ROUTE_REDIRECTS.find((item) => item.source === "/audit")?.destination, "/exporteren#wijzigingen");
   assert.equal(new Set(LEGACY_ROUTE_REDIRECTS.map((item) => item.source)).size, LEGACY_ROUTE_REDIRECTS.length);
 });
 

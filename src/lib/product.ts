@@ -9,4 +9,8 @@ export const LEGACY_ROUTE_REDIRECTS = [
   { source: "/geldplanning", destination: "/planning" },
   { source: "/budget", destination: "/dashboard" },
   { source: "/budgetten", destination: "/dashboard" },
+  { source: "/scenario", destination: "/planning" },
+  { source: "/sparen", destination: "/vermogen" },
+  { source: "/instellingen", destination: "/beheer#weergave" },
+  { source: "/audit", destination: "/exporteren#wijzigingen" },
 ] as const;

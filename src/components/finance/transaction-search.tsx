@@ -1,10 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowDownUp, ArrowLeft, ArrowRight, CheckSquare, ChevronLeft, ChevronRight, Download } from "lucide-react";
-import { flexRender } from "@tanstack/react-table";
-import { getCoreRowModel, useLegacyTable as useReactTable, type LegacyColumnDef as ColumnDef } from "@tanstack/react-table/legacy";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowDownUp, ArrowLeft, ArrowUp, ArrowRight, CheckSquare, ChevronLeft, ChevronRight, Download } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button, Select } from "@/components/ui";
@@ -86,21 +84,21 @@ export function TransactionSearch({ accounts, canEdit = true, categories, counte
       <TransactionFilterForm key={transactionFilterKey(filters)} accounts={accounts} categories={categories} counterAccounts={counterAccounts} filters={filters} months={months} />
 
       {filters.review ? (
-        <p className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-lg)] border border-border bg-[var(--color-warning-subtle)] px-3 py-2 text-xs text-[var(--color-text)]">
+        <p className="planning-notice flex flex-wrap items-center justify-between gap-2">
           <span>Je ziet alleen transacties zonder categorie. Kies een categorie, dan verdwijnt de transactie uit deze lijst.</span>
           <Link href="/transacties" className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"><ArrowLeft aria-hidden="true" size={13} /> Alle transacties</Link>
         </p>
       ) : uncategorizedCount > 0 ? (
-        <p className="flex flex-wrap items-center gap-2 rounded-[var(--radius-lg)] border border-border bg-[var(--color-warning-subtle)] px-3 py-2 text-xs text-[var(--color-text)]">
+        <p className="planning-notice flex flex-wrap items-center gap-2">
           <strong>{uncategorizedCount.toLocaleString("nl-NL")} {uncategorizedCount === 1 ? "transactie" : "transacties"} zonder categorie</strong>
           <span aria-hidden="true">·</span>
           <Link href="/transacties?mode=review" className="inline-flex items-center gap-1 font-semibold text-brand hover:underline">Toon <ArrowRight aria-hidden="true" size={13} /></Link>
         </p>
       ) : null}
 
-      <section className="surface-panel rounded-[var(--radius-lg)]">
+      <section className="border border-border bg-[var(--color-panel-strong)]">
         {canEdit && targetCount > 0 ? (
-          <form action={bulkChangeTransactionCategory} className="flex flex-wrap items-center gap-2 border-b border-border bg-[var(--color-brand-subtle)] px-3 py-2">
+          <form action={bulkChangeTransactionCategory} className="flex flex-wrap items-center gap-2 border-b border-l-2 border-border border-l-brand px-3 py-2">
             {applyToAllFiltered ? null : selectedIds.map((id) => <input key={id} type="hidden" name="transactionId" value={id} />)}
             {applyToAllFiltered ? <input type="hidden" name="applyToAllFiltered" value="on" /> : null}
             <input type="hidden" name="returnTo" value={returnTo} />
@@ -144,148 +142,61 @@ export function TransactionSearch({ accounts, canEdit = true, categories, counte
             ) : null}
           </div>
         </div>
-        <div className="grid gap-2 p-3 md:hidden">
-          {visible.map((transaction) => (
-            <article key={transaction.id} className="flow-card rounded-[var(--radius-lg)] p-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-2">
-                  {canEdit && transaction.kind !== "interne_overboeking" ? (
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-3.5 w-3.5"
-                      aria-label={`Selecteer transactie ${formatDate(transaction.date)} ${transaction.counterparty}`}
-                      checked={applyToAllFiltered || selectedSet.has(transaction.id)}
-                      onChange={(event) => toggleTransaction(transaction.id, event.target.checked)}
-                    />
-                  ) : <span />}
-                  <div className="min-w-0">
-                    <p className="text-[0.68rem] font-semibold text-[var(--color-text-subtle)]">{formatDate(transaction.date)}</p>
-                    <strong className="mt-1 block truncate text-sm text-brand" title={transaction.description}>{transactionLabel(transaction)}</strong>
-                    <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.68rem] text-[var(--color-text-subtle)]"><span className="truncate">{accountName(transaction)}</span><OneOffControl transaction={transaction} canEdit={canEdit} /></span>
-                  </div>
-                </div>
-                <Amount value={transaction.amount} className="shrink-0 text-sm" />
-              </div>
-              <div className="mt-3">
-                <CategoryCell transaction={transaction} canEdit={canEdit} categories={categories} sortedCategories={sortedCategories} />
-              </div>
-            </article>
-          ))}
-          {visible.length === 0 ? <EmptyState review={Boolean(filters.review)} /> : null}
-        </div>
-        <TransactionTable
-          accountName={accountName}
+        <SortBar
           allVisibleSelected={applyToAllFiltered || allVisibleSelected}
-          applyToAllFiltered={applyToAllFiltered}
           canEdit={canEdit}
-          categories={categories}
           filters={filters}
-          onToggleTransaction={toggleTransaction}
           onToggleVisible={toggleVisible}
-          selectedSet={selectedSet}
-          sortedCategories={sortedCategories}
-          transactions={visible}
           visibleEditableCount={visibleEditableIds.length}
         />
+        <ul className="tx-list divide-y divide-border" aria-label="Transacties">
+          {visible.map((transaction) => (
+            <li key={transaction.id} className="tx-row">
+              <span className="tx-row__select">
+                {canEdit && transaction.kind !== "interne_overboeking" ? (
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5"
+                    aria-label={`Selecteer transactie ${formatDate(transaction.date)} ${transactionLabel(transaction)}`}
+                    checked={applyToAllFiltered || selectedSet.has(transaction.id)}
+                    onChange={(event) => toggleTransaction(transaction.id, event.target.checked)}
+                  />
+                ) : null}
+              </span>
+              <time dateTime={transaction.date} className="tx-row__date">{formatDate(transaction.date)}</time>
+              <div className="min-w-0" title={transaction.description}>
+                <strong className="block truncate text-sm font-medium text-[var(--color-text)]">{transactionLabel(transaction)}</strong>
+                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.68rem] text-[var(--color-text-subtle)]"><span className="truncate">{accountName(transaction)}</span><OneOffControl transaction={transaction} canEdit={canEdit} /></span>
+              </div>
+              <Amount value={transaction.amount} className="text-right text-sm" />
+              <div className="tx-row__category min-w-0">
+                <CategoryCell transaction={transaction} canEdit={canEdit} categories={categories} sortedCategories={sortedCategories} />
+              </div>
+            </li>
+          ))}
+        </ul>
+        {visible.length === 0 ? <EmptyState review={Boolean(filters.review)} /> : null}
       </section>
     </section>
   );
 }
 
-function TransactionTable({
-  accountName,
-  allVisibleSelected,
-  applyToAllFiltered,
-  canEdit,
-  categories,
-  filters,
-  onToggleTransaction,
-  onToggleVisible,
-  selectedSet,
-  sortedCategories,
-  transactions,
-  visibleEditableCount,
-}: {
-  accountName: (transaction: Transaction) => string;
-  allVisibleSelected: boolean;
-  applyToAllFiltered: boolean;
-  canEdit: boolean;
-  categories: Category[];
-  filters: TransactionSearchFilters;
-  onToggleTransaction: (id: string, checked: boolean) => void;
-  onToggleVisible: (checked: boolean) => void;
-  selectedSet: Set<string>;
-  sortedCategories: Category[];
-  transactions: Transaction[];
-  visibleEditableCount: number;
-}) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const columns: ColumnDef<Transaction>[] = [
-    {
-      id: "select",
-      size: 36,
-      header: () => canEdit ? (
-        <input type="checkbox" className="h-3.5 w-3.5" aria-label="Selecteer alle zichtbare transacties" checked={allVisibleSelected} disabled={visibleEditableCount === 0} onChange={(event) => onToggleVisible(event.target.checked)} />
-      ) : null,
-      cell: ({ row }) => canEdit && row.original.kind !== "interne_overboeking" ? (
-        <input type="checkbox" className="h-3.5 w-3.5" aria-label={`Selecteer transactie ${formatDate(row.original.date)} ${row.original.counterparty}`} checked={applyToAllFiltered || selectedSet.has(row.original.id)} onChange={(event) => onToggleTransaction(row.original.id, event.target.checked)} />
-      ) : null,
-    },
-    {
-      accessorKey: "date",
-      header: () => <SortHeader field="date" filters={filters}>Datum</SortHeader>,
-      size: 92,
-      cell: ({ getValue }) => formatDate(String(getValue())),
-    },
-    {
-      id: "description",
-      header: () => <SortHeader field="counterparty" filters={filters}>Omschrijving</SortHeader>,
-      size: 300,
-      cell: ({ row }) => (
-        <div className="min-w-0" title={row.original.description}>
-          <span className="block truncate font-semibold text-[var(--color-text)]">{transactionLabel(row.original)}</span>
-          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.68rem] text-[var(--color-text-subtle)]"><span className="truncate">{accountName(row.original)}</span><OneOffControl transaction={row.original} canEdit={canEdit} /></span>
-        </div>
-      ),
-    },
-    {
-      accessorKey: "amount",
-      header: () => <SortHeader field="amount" filters={filters} align="right">Bedrag</SortHeader>,
-      size: 110,
-      cell: ({ row }) => <Amount value={row.original.amount} className="block text-right" />,
-    },
-    {
-      id: "category",
-      header: () => <SortHeader field="category" filters={filters}>Categorie</SortHeader>,
-      size: 320,
-      cell: ({ row }) => <CategoryCell transaction={row.original} canEdit={canEdit} categories={categories} sortedCategories={sortedCategories} />,
-    },
-  ];
-  const table = useReactTable({ data: transactions, columns, getCoreRowModel: getCoreRowModel() });
-
-  useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollLeft = 0;
-  }, [transactions]);
-
+function SortBar({ allVisibleSelected, canEdit, filters, onToggleVisible, visibleEditableCount }: { allVisibleSelected: boolean; canEdit: boolean; filters: TransactionSearchFilters; onToggleVisible: (checked: boolean) => void; visibleEditableCount: number }) {
   return (
-    <div ref={scrollRef} className="transaction-table-scroll hidden md:block">
-      <table className="data-table-modern w-full min-w-[52rem] table-fixed text-left text-xs">
-        <thead>
-          {table.getHeaderGroups().map((headerGroup) => (
-            <tr key={headerGroup.id}>
-              {headerGroup.headers.map((header) => <th key={header.id} className="px-3 py-2.5" style={{ width: header.getSize() }}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}
-            </tr>
-          ))}
-        </thead>
-        <tbody>
-          {table.getRowModel().rows.map((row) => (
-            <tr key={row.id}>
-              {row.getVisibleCells().map((cell) => <td key={cell.id} className="px-3 py-2.5 align-top">{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}
-            </tr>
-          ))}
-          {!transactions.length ? <tr><td colSpan={columns.length} className="px-3 py-2"><EmptyState review={Boolean(filters.review)} /></td></tr> : null}
-        </tbody>
-      </table>
+    <div className="tx-sortbar">
+      {canEdit ? (
+        <label className="mr-2 inline-flex min-h-9 items-center gap-2 normal-case tracking-normal">
+          <input type="checkbox" className="h-3.5 w-3.5" checked={allVisibleSelected} disabled={visibleEditableCount === 0} onChange={(event) => onToggleVisible(event.target.checked)} />
+          <span className="text-xs">Alles op deze pagina</span>
+        </label>
+      ) : null}
+      <span aria-hidden="true">Sorteer op</span>
+      <nav aria-label="Sorteren" className="contents">
+        <SortLink field="date" filters={filters}>Datum</SortLink>
+        <SortLink field="counterparty" filters={filters}>Omschrijving</SortLink>
+        <SortLink field="amount" filters={filters}>Bedrag</SortLink>
+        <SortLink field="category" filters={filters}>Categorie</SortLink>
+      </nav>
     </div>
   );
 }
@@ -294,7 +205,7 @@ function CategoryCell({ transaction, canEdit, categories, sortedCategories }: { 
   if (transaction.kind === "interne_overboeking") return <span className="text-[0.7rem] text-[var(--color-text-subtle)]">Eigen overboeking, telt niet mee</span>;
   if (!canEdit) {
     return (
-      <span className={cn("inline-block max-w-full truncate rounded-md px-2 py-1 text-[0.72rem] font-bold", transaction.categoryId ? "bg-[var(--color-brand-subtle)] text-brand" : "bg-[var(--color-warning-subtle)] text-amber-900")}>
+      <span className={cn("inline-block max-w-full truncate text-xs", transaction.categoryId ? "text-[var(--color-text)]" : "text-[var(--color-warning)]")}>
         {transaction.categoryId ? getCategoryName(categories, transaction.categoryId) : "Geen categorie"}
       </span>
     );
@@ -324,7 +235,7 @@ function OneOffControl({ transaction, canEdit }: { transaction: Transaction; can
   if (!isOneOff && !offerToggle) return null;
   return (
     <span className="inline-flex shrink-0 items-center gap-1">
-      {isOneOff ? <span className="rounded-full bg-[var(--color-brand-subtle)] px-1.5 py-px text-[0.6rem] font-bold uppercase tracking-[0.08em] text-brand" title={transaction.oneOffOverride != null ? "Zelf als eenmalig gemarkeerd" : "Automatisch herkend als eenmalige grote post; telt niet mee in je gewone tempo"}>Eenmalig</span> : null}
+      {isOneOff ? <span className="border border-border px-1.5 py-px text-[0.6rem] uppercase tracking-[0.12em] text-[var(--color-text)]" title={transaction.oneOffOverride != null ? "Zelf als eenmalig gemarkeerd" : "Automatisch herkend als eenmalige grote post; telt niet mee in je gewone tempo"}>Eenmalig</span> : null}
       {offerToggle ? (
         <form action={setTransactionOneOff} className="inline">
           <input type="hidden" name="transactionId" value={transaction.id} />
@@ -339,13 +250,13 @@ function OneOffControl({ transaction, canEdit }: { transaction: Transaction; can
 }
 
 function Amount({ value, className }: { value: number; className?: string }) {
-  return <strong className={cn("tabular-nums", value < 0 ? "text-[var(--color-text)]" : "text-emerald-700", className)}>{formatCurrency(value)}</strong>;
+  return <strong className={cn("money-value font-light tabular-nums", value < 0 ? "text-[var(--color-text)]" : "text-[var(--color-success)]", className)}>{formatCurrency(value)}</strong>;
 }
 
 function EmptyState({ review }: { review: boolean }) {
   return (
-    <p className="rounded-md bg-[var(--color-surface)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">
-      {review ? "Alle transacties hebben een categorie." : "Geen transacties gevonden voor deze filters."}
+    <p className="px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">
+      {review ? "Alle transacties hebben een categorie. " : "Nog geen transacties gevonden. "}<Link href={review ? "/transacties" : "/importeren"} className="text-brand underline-offset-4 hover:underline">{review ? "Alle transacties" : "Importeer transacties"}</Link>
     </p>
   );
 }
@@ -381,24 +292,31 @@ function isPersonLikeCounterparty(value: string) {
   return /\b(?:van der|van den|de|van)\s+[A-Z][a-z]+/.test(value) || /^[A-Z]\.?\s*[A-Z]?\.?\s+/.test(value);
 }
 
-function SortHeader({ field, filters, children, align }: { field: NonNullable<TransactionSearchFilters["sortBy"]>; filters: TransactionSearchFilters; children: React.ReactNode; align?: "right" }) {
+function SortLink({ field, filters, children }: { field: NonNullable<TransactionSearchFilters["sortBy"]>; filters: TransactionSearchFilters; children: string }) {
   const active = (filters.sortBy ?? "date") === field;
-  const nextDirection = active && filters.sortDirection !== "asc" ? "asc" : "desc";
+  const descending = filters.sortDirection !== "asc";
+  const nextDirection = active && descending ? "asc" : "desc";
   const params = transactionFiltersToParams({ ...filters, sortBy: field, sortDirection: nextDirection });
-  return <Link href={`/transacties?${params.toString()}`} className={cn("inline-flex items-center gap-1 hover:text-brand", align === "right" && "w-full justify-end", active && "text-brand")}><span>{children}</span><ArrowDownUp aria-hidden="true" size={11} /></Link>;
+  const state = active ? (descending ? "aflopend" : "oplopend") : undefined;
+  return (
+    <Link href={`/transacties?${params.toString()}`} aria-current={active ? "true" : undefined} aria-label={active ? `${children}, nu ${state} gesorteerd; klik voor ${nextDirection === "asc" ? "oplopend" : "aflopend"}` : `Sorteer op ${children.toLowerCase()}`}>
+      <span>{children}</span>
+      {active ? (descending ? <ArrowDown aria-hidden="true" size={11} /> : <ArrowUp aria-hidden="true" size={11} />) : <ArrowDownUp aria-hidden="true" size={11} />}
+    </Link>
+  );
 }
 
 function PaginationLink({ children, disabled, href }: { children: React.ReactNode; disabled: boolean; href: string }) {
   if (disabled) {
     return (
-      <span className="inline-flex min-h-7 items-center justify-center gap-1.5 rounded-md border border-border bg-white px-2 text-xs font-semibold text-[var(--color-text-subtle)] opacity-45">
+      <span className="inline-flex min-h-7 items-center justify-center gap-1.5 border border-border px-2 text-xs text-[var(--color-text-subtle)] opacity-45">
         {children}
       </span>
     );
   }
 
   return (
-    <Link className="inline-flex min-h-7 items-center justify-center gap-1.5 rounded-md border border-border bg-white px-2 text-xs font-semibold text-brand transition-colors duration-200 hover:border-brand hover:bg-[var(--color-brand-subtle)]" href={href}>
+    <Link className="inline-flex min-h-7 items-center justify-center gap-1.5 border border-border px-2 text-xs text-brand transition-colors duration-200 hover:border-brand hover:bg-[var(--color-surface)]" href={href}>
       {children}
     </Link>
   );

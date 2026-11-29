@@ -1,17 +1,8 @@
 import {
   BarChart3,
   CalendarClock,
-  Coins,
-  DatabaseBackup,
-  FileClock,
-  Landmark,
-  ListFilter,
   LayoutDashboard,
-  Route,
-  SlidersHorizontal,
   ReceiptText,
-  Scale,
-  Upload,
   WalletCards,
   type LucideIcon,
 } from "lucide-react";
@@ -24,51 +15,21 @@ export interface NavigationItem {
   matchPrefixes?: string[];
 }
 
-export interface NavigationGroup {
-  label: string;
-  items: NavigationItem[];
+/** The five main destinations, identical in the header and the mobile bottom bar. Settings is the gear in the header. */
+export const primaryNavigationItems: NavigationItem[] = [
+  { label: "Vandaag", href: "/dashboard", icon: LayoutDashboard, matchPrefix: "/dashboard" },
+  { label: "Planning", href: "/planning", icon: WalletCards, matchPrefix: "/planning" },
+  { label: "Vaste lasten", href: "/vaste-lasten", icon: CalendarClock, matchPrefix: "/vaste-lasten" },
+  { label: "Transacties", href: "/transacties", icon: ReceiptText, matchPrefixes: ["/transacties", "/categoriseren"] },
+  { label: "Rapporten", href: "/inzicht", icon: BarChart3, matchPrefixes: ["/inzicht", "/rapportages", "/vermogen", "/rekeningen"] },
+];
+
+/** Routes that live under the settings gear rather than the main menu. */
+export const settingsPrefixes = ["/beheer", "/instellingen", "/categorieen", "/mappingregels", "/exporteren"];
+
+export function isSettingsActive(pathname: string): boolean {
+  return settingsPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
-
-export const beheerNavigationItems: NavigationItem[] = [
-  { label: "Instellingen", href: "/beheer", icon: SlidersHorizontal, matchPrefix: "/beheer" },
-  { label: "Rekeningen", href: "/rekeningen", icon: Landmark, matchPrefix: "/rekeningen" },
-  { label: "Categorieen", href: "/categorieen", icon: ListFilter },
-  { label: "Mappingregels", href: "/mappingregels", icon: Route },
-  { label: "Vaste lasten & inkomen", href: "/vaste-lasten", icon: Coins },
-  { label: "Importeren", href: "/importeren", icon: Upload },
-  { label: "Exporteren", href: "/exporteren", icon: DatabaseBackup },
-  { label: "Auditlog", href: "/audit", icon: FileClock },
-];
-
-export const navigationGroups: NavigationGroup[] = [
-  {
-    label: "Overzicht",
-    items: [
-      { label: "Vandaag", href: "/dashboard", icon: LayoutDashboard, matchPrefix: "/dashboard" },
-      { label: "Vermogen", href: "/vermogen", icon: Scale, matchPrefixes: ["/vermogen", "/rekeningen"] },
-    ],
-  },
-  {
-    label: "Plannen",
-    items: [
-      { label: "Planning", href: "/planning", icon: WalletCards, matchPrefixes: ["/planning", "/scenario", "/sparen"] },
-      { label: "Vaste lasten", href: "/vaste-lasten", icon: CalendarClock, matchPrefix: "/vaste-lasten" },
-    ],
-  },
-  {
-    label: "Inzicht",
-    items: [
-      { label: "Rapporten", href: "/inzicht", icon: BarChart3, matchPrefixes: ["/inzicht", "/rapportages"] },
-      { label: "Transacties", href: "/transacties", icon: ReceiptText, matchPrefix: "/transacties" },
-    ],
-  },
-  {
-    label: "Systeem",
-    items: [
-      { label: "Instellingen", href: "/beheer", icon: SlidersHorizontal, matchPrefix: "/beheer" },
-    ],
-  },
-];
 
 export function isNavigationItemActive(pathname: string, item: NavigationItem): boolean {
   if (item.href === "/") return pathname === "/";

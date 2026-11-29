@@ -1,55 +1,69 @@
 import Link from "next/link";
-import { ArrowDown, ArrowUp, CalendarPlus, Download, FlaskConical } from "lucide-react";
-import { Button, ButtonLink, FieldLabel, Input, PageHeader, Select, StatusBadge, SubmitButton } from "@/components/ui";
+import { ArrowDown, ArrowUp, CalendarPlus } from "lucide-react";
+import { Button, ButtonLink, FieldLabel, Input, PageHeader, Select, SubmitButton } from "@/components/ui";
+import { RowMenu } from "@/components/finance/row-menu";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { requireUser } from "@/modules/auth/service";
-import { makeForecastEventOneOff, removeOneOffCashEvent, saveOneOffCashEvent, skipOneForecastOccurrence, undoSkippedForecastOccurrence } from "@/modules/finance/actions";
-import { FORECAST_STATUS_LABELS, forecastStatusTone } from "@/modules/finance/forecast-evidence";
+import { overrideForecastOccurrence, removeOneOffCashEvent, saveOneOffCashEvent, skipOneForecastOccurrence, undoSkippedForecastOccurrence } from "@/modules/finance/actions";
 import { FINANCIAL_TERMS } from "@/modules/finance/financial-contract";
+import type { ForwardPlanningEvent } from "@/modules/finance/forward-planning";
 import { getForwardPlanningFromDatabase } from "@/modules/finance/forward-planning-service";
 
 export default async function PlanningPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const params = (await searchParams) ?? {};
-  const horizonDays = parseHorizon(Array.isArray(params.days) ? params.days[0] : params.days);
+  // Without ?days the list runs to the horizon, as far as Veilig te besteden looks; ?days=30/60/90 still works.
+  const requestedDays = parseHorizon(Array.isArray(params.days) ? params.days[0] : params.days);
   const [user, planning] = await Promise.all([
     requireUser(),
-    getForwardPlanningFromDatabase(horizonDays),
+    getForwardPlanningFromDatabase(requestedDays ?? 90),
   ]);
   const { model, accounts, skippedEvents } = planning;
   const canMutate = user.role !== "readonly";
+  const untilHorizon = requestedDays == null;
+  const listEnd = untilHorizon ? model.horizon.date : model.endDate;
+  const listDays = model.days.filter((day) => day.date <= listEnd);
+  const lowest = listDays.reduce((low, day) => (day.beforeIncome < low.beforeIncome ? day : low), listDays[0] ?? { date: model.asOf, beforeIncome: model.openingBalance, end: model.openingBalance });
+  const weeks = model.weeks
+    .map((week) => {
+      const weekDays = listDays.filter((day) => mondayOf(day.date) === week.key);
+      return {
+        ...week,
+        events: week.events.filter((event) => event.date <= listEnd),
+        lowestBalance: weekDays.length ? Math.min(...weekDays.map((day) => day.beforeIncome)) : week.lowestBalance,
+      };
+    })
+    .filter((week) => week.events.length);
+  const events = weeks.flatMap((week) => week.events);
+  const doubtful = events.filter(isDoubtful);
+  const endBalance = listDays.at(-1)?.end ?? model.openingBalance;
 
   return (
     <div className="planning-home">
       <PageHeader
         eyebrow="Vooruit"
-        title={`De komende ${horizonDays} dagen`}
-        description="Alle verwachte geldmomenten, gegroepeerd per week."
+        title={untilHorizon ? "Tot je volgende inkomen" : `De komende ${requestedDays} dagen`}
+        description={`Wat er tot en met ${formatDate(listEnd)} binnenkomt en uitgaat.`}
         stats={[
           model.shortfall
             ? { label: FINANCIAL_TERMS.shortfall.label, value: formatCurrency(Math.abs(model.safeToSpend)), detail: `t/m ${formatDate(model.horizon.date)}`, lead: true, tone: "risk" as const }
-            : { label: FINANCIAL_TERMS.safeToSpend.label, value: formatCurrency(model.safeToSpend), detail: model.limitedBy === "low_point" ? `beperkt door laagste saldo op ${formatDate(model.lowPoint.date)}` : `over van je inkomen t/m ${formatDate(model.horizon.date)}`, lead: true },
-          { label: `Laagste saldo binnen ${horizonDays} dagen`, value: formatCurrency(model.lowestBalance), detail: formatDate(model.lowestBalanceDate), tone: model.lowestBalance < 0 ? "risk" as const : undefined },
-          { label: "Nu op betaalrekeningen", value: formatCurrency(model.openingBalance), detail: "buffer, telt niet mee" },
-          { label: `Stand na ${horizonDays} dagen`, value: formatCurrency(model.closingBalance), detail: formatDate(model.endDate) },
+            : { label: FINANCIAL_TERMS.safeToSpend.label, value: formatCurrency(model.safeToSpend), detail: model.limitedBy === "low_point" ? `beperkt door laagste saldo op ${formatDate(model.lowPoint.date)}` : `t/m ${formatDate(model.horizon.date)}`, lead: true },
+          { label: "Laagste saldo", value: formatCurrency(lowest.beforeIncome), detail: formatDate(lowest.date), tone: lowest.beforeIncome < 0 ? "risk" as const : undefined },
+          { label: `Saldo op ${formatDate(listEnd)}`, value: formatCurrency(endBalance) },
         ]}
-        actions={
-          <>
-            <nav aria-label="Planningshorizon" className="flex border border-border bg-[var(--color-panel-strong)]">
-              {[30, 60, 90].map((days) => <Link key={days} href={`/planning?days=${days}`} className={`grid min-h-9 place-items-center border-r border-border px-3 text-[0.66rem] last:border-r-0 uppercase tracking-[0.14em] ${horizonDays === days ? "bg-brand text-[var(--color-on-brand)]" : "text-[var(--color-text)] hover:bg-[var(--color-surface)]"}`}>{days} dagen</Link>)}
-            </nav>
-            <ButtonLink href="/scenario" variant="secondary"><FlaskConical aria-hidden="true" size={14} /> Wat als?</ButtonLink>
-            {canMutate ? <ButtonLink href={`/api/export/forward?days=${horizonDays}`} variant="secondary"><Download aria-hidden="true" size={14} /> Exporteer CSV</ButtonLink> : null}
-          </>
-        }
+        actions={untilHorizon
+          ? <ButtonLink href="/planning?days=90" variant="secondary">Toon 90 dagen</ButtonLink>
+          : <ButtonLink href="/planning" variant="secondary">Tot volgend inkomen</ButtonLink>}
       />
 
-      <p className="mb-6 max-w-3xl text-xs leading-5 text-[var(--color-text-muted)]">
-        Vaste lasten, inkomsten, reserveringen, geplande posten en je gewone uitgaventempo van {formatCurrency(model.dailyVariableRate)} per dag (als wekelijkse regel) tellen mee. Veilig te besteden is hetzelfde bedrag als op Vandaag: wat er t/m {formatDate(model.horizon.date)} over is van je inkomen na vaste lasten, reserveringen en je gewone tempo, nooit meer dan het laagste saldo, min de onzekerheidsbuffer. Je huidige saldo is buffer en telt niet mee.
-      </p>
+      {doubtful.length ? (
+        <p className="planning-notice mb-6">
+          {doubtful.length} verwachte post{doubtful.length === 1 ? " is" : "en zijn"} onzeker · <a href={`#${eventAnchor(doubtful[0])}`}>Bekijk</a>
+        </p>
+      ) : null}
 
       {canMutate ? (
         <details className="planning-editor mb-8 border border-border bg-[var(--color-panel-strong)]">
-          <summary><span className="inline-flex items-center gap-2"><CalendarPlus aria-hidden="true" size={16} className="text-[var(--color-text-muted)]" /> Eenmalig geldmoment toevoegen</span></summary>
+          <summary><span className="inline-flex items-center gap-2"><CalendarPlus aria-hidden="true" size={16} className="text-[var(--color-text-muted)]" /> Eenmalige post toevoegen</span></summary>
           <form action={saveOneOffCashEvent} className="grid gap-4 p-5 pt-1 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_9rem_9rem_11rem_minmax(11rem,1fr)_auto] xl:items-end">
             <div><FieldLabel htmlFor="event-label">Naam</FieldLabel><Input id="event-label" name="label" placeholder="Reparatie fiets" required /></div>
             <div><FieldLabel htmlFor="event-amount">Bedrag</FieldLabel><Input id="event-amount" name="amount" inputMode="decimal" placeholder="125,00" required /></div>
@@ -62,39 +76,106 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
       ) : null}
 
       <section className="mb-8 space-y-6" aria-labelledby="forward-timeline-title">
-        <div className="section-head !mb-0"><h2 id="forward-timeline-title">Van week tot week</h2><p>Elk verwacht geldmoment met de ruimte die er daarna overblijft.</p></div>
-        {model.weeks.map((week) => (
+        <div className="section-head !mb-0"><h2 id="forward-timeline-title">Van week tot week</h2></div>
+        {weeks.map((week) => (
           <section key={week.key} className="border border-border bg-[var(--color-panel-strong)]">
-            <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border px-5 py-4 md:px-6"><div><h3 className="text-sm font-medium text-[var(--color-text)]">{week.label}</h3><p className="mt-1 text-[0.62rem] uppercase tracking-[0.22em] text-[var(--color-text-muted)]">{week.events.length} moment{week.events.length === 1 ? "" : "en"}</p></div><span className="text-[0.62rem] uppercase tracking-[0.22em] text-[var(--color-text-muted)]">Laagste ruimte <strong className="money-value ml-2 text-sm font-light normal-case tracking-normal text-[var(--color-text)]">{formatCurrency(week.lowestBalance)}</strong></span></header>
-            <div className="divide-y divide-border">
-              {week.events.map((event) => (
-                <article key={event.eventKey} className="grid gap-3 px-5 py-4 sm:grid-cols-[5.5rem_minmax(0,1fr)_auto] sm:items-center md:px-6">
-                  <time dateTime={event.date} className="text-xs text-[var(--color-text-muted)]">{formatDate(event.date)}</time>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2"><span className={event.direction === "income" ? "text-[var(--color-success)]" : "text-[var(--color-text-muted)]"}>{event.direction === "income" ? <ArrowDown aria-hidden="true" size={14} /> : <ArrowUp aria-hidden="true" size={14} />}</span><strong className="truncate text-sm font-medium text-[var(--color-text)]">{event.label}</strong><StatusBadge tone={forecastStatusTone(event.status)}>{FORECAST_STATUS_LABELS[event.status]}</StatusBadge></div>
-                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">{event.accountLabel} · {event.sourceType === "variable" ? "Gewoon tempo, per week" : event.frequency ? frequencyLabel(event.frequency) : "Eenmalig"} · ruimte erna {formatCurrency(event.projectedBalance)}{event.note ? ` · ${event.note}` : ""}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    <strong className={`money-value min-w-24 text-right font-light ${event.direction === "income" ? "text-[var(--color-success)]" : "text-[var(--color-text)]"}`}>{event.direction === "income" ? "+" : "−"}{formatCurrency(event.amount)}</strong>
-                    {event.sourceType === "variable" ? <Link href={event.sourceHref} className="inline-flex min-h-8 items-center px-2 text-[0.66rem] uppercase tracking-[0.1em] text-[var(--color-text)] hover:bg-[var(--color-surface)]">Uitgaven</Link> : event.sourceType === "one_off" && canMutate ? <form action={removeOneOffCashEvent}><input type="hidden" name="eventId" value={event.sourceId} /><Button type="submit" size="sm" variant="ghost">Verwijderen</Button></form> : <Link href={event.sourceHref} className="inline-flex min-h-8 items-center px-2 text-[0.66rem] uppercase tracking-[0.1em] text-[var(--color-text)] hover:bg-[var(--color-surface)]">{event.estimated ? "Bevestigen" : "Wijzigen"}</Link>}
-                    {event.estimated && event.sourceType !== "variable" && canMutate ? <form action={makeForecastEventOneOff}><input type="hidden" name="sourceType" value={event.sourceType} /><input type="hidden" name="sourceId" value={event.sourceId} /><input type="hidden" name="label" value={event.label} /><input type="hidden" name="amount" value={event.amount} /><input type="hidden" name="direction" value={event.direction} /><input type="hidden" name="dueOn" value={event.date} /><Button type="submit" size="sm" variant="ghost">Eenmalig maken</Button></form> : null}
-                    {event.sourceType !== "one_off" && event.sourceType !== "variable" && canMutate ? <form action={skipOneForecastOccurrence}><input type="hidden" name="eventKey" value={event.eventKey} /><input type="hidden" name="label" value={event.label} /><input type="hidden" name="occurrenceDate" value={event.date} /><Button type="submit" size="sm" variant="ghost">Overslaan</Button></form> : null}
-                  </div>
-                </article>
-              ))}
-            </div>
+            <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border px-5 py-4 md:px-6"><h3 className="text-sm font-medium text-[var(--color-text)]">{week.label}</h3><span className="text-[0.62rem] uppercase tracking-[0.22em] text-[var(--color-text-muted)]">Laagste saldo <strong className="money-value ml-2 text-sm font-light normal-case tracking-normal text-[var(--color-text)]">{formatCurrency(week.lowestBalance)}</strong></span></header>
+            <ul className="divide-y divide-border">
+              {week.events.map((event) => <PlanningRow key={event.eventKey} event={event} canMutate={canMutate} />)}
+            </ul>
           </section>
         ))}
-        {!model.events.length ? <p className="border border-border bg-[var(--color-panel-strong)] p-8 text-center text-sm text-[var(--color-text-muted)]">Nog geen geldmomenten in deze periode. Voeg een eenmalig moment toe of plan inkomen en vaste lasten.</p> : null}
+        {events.length ? (
+          <div className="planning-total"><span>Saldo op {formatDate(listEnd)}</span><strong className="money-value">{formatCurrency(endBalance)}</strong></div>
+        ) : (
+          <p className="border border-border bg-[var(--color-panel-strong)] p-8 text-center text-sm text-[var(--color-text-muted)]">Nog geen geldmomenten. <Link href="/vaste-lasten" className="text-brand underline-offset-4 hover:underline">Plan inkomen en vaste lasten</Link></p>
+        )}
       </section>
 
-      {skippedEvents.length ? <details className="planning-editor mb-8 border border-border bg-[var(--color-panel-strong)]"><summary>Overgeslagen momenten ({skippedEvents.length})</summary><div className="divide-y divide-border border-t border-border">{skippedEvents.map((event) => <div key={event.eventKey} className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs"><span><strong className="font-medium text-[var(--color-text)]">{event.label}</strong><span className="ml-2 text-[var(--color-text-muted)]">{formatDate(event.occurrenceDate)}</span></span>{canMutate ? <form action={undoSkippedForecastOccurrence}><input type="hidden" name="eventKey" value={event.eventKey} /><Button type="submit" size="sm" variant="secondary">Terugzetten</Button></form> : null}</div>)}</div></details> : null}
+      {skippedEvents.length ? (
+        <details className="planning-editor mb-8 border border-border bg-[var(--color-panel-strong)]">
+          <summary>Overgeslagen ({skippedEvents.length})</summary>
+          <ul className="divide-y divide-border border-t border-border">
+            {skippedEvents.map((event) => (
+              <li key={event.eventKey} className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs">
+                <span><strong className="font-medium text-[var(--color-text)]">{event.label}</strong><span className="ml-2 text-[var(--color-text-muted)]">{formatDate(event.occurrenceDate)}</span></span>
+                {canMutate ? <form action={undoSkippedForecastOccurrence}><input type="hidden" name="eventKey" value={event.eventKey} /><Button type="submit" size="sm" variant="secondary">Terugzetten</Button></form> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </div>
   );
 }
 
-function parseHorizon(value?: string): 30 | 60 | 90 {
-  return value === "60" ? 60 : value === "90" ? 90 : 30;
+function PlanningRow({ event, canMutate }: { event: ForwardPlanningEvent; canMutate: boolean }) {
+  const income = event.direction === "income";
+  const anchor = eventAnchor(event);
+  const recurring = event.sourceType === "income" || event.sourceType === "expense" || event.sourceType === "reservation";
+  return (
+    <li id={anchor} className="planning-row">
+      <time dateTime={event.date} className="text-xs text-[var(--color-text-muted)]">{formatDate(event.date)}</time>
+      <div className="min-w-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className={income ? "text-[var(--color-success)]" : "text-[var(--color-text-muted)]"}>{income ? <ArrowDown aria-hidden="true" size={14} /> : <ArrowUp aria-hidden="true" size={14} />}</span>
+          <strong className="truncate text-sm font-medium text-[var(--color-text)]">{event.label}</strong>
+          {isDoubtful(event) && event.checkHref ? <Link href={event.checkHref} className="planning-check">Controleer</Link> : null}
+        </div>
+        <p className="mt-1 text-xs text-[var(--color-text-muted)]">{event.accountLabel} · {event.sourceType === "variable" ? "per week" : event.frequency ? frequencyLabel(event.frequency) : "Eenmalig"} · saldo erna {formatCurrency(event.projectedBalance)}</p>
+      </div>
+      <strong className={`money-value text-right font-light ${income ? "text-[var(--color-success)]" : "text-[var(--color-text)]"}`}>{income ? "+" : "−"}{formatCurrency(event.amount)}</strong>
+      <div className="planning-row__menu">
+        {canMutate && recurring ? (
+          <RowMenu label={`Acties voor ${event.label} op ${formatDate(event.date)}`}>
+            <form action={skipOneForecastOccurrence}>
+              <input type="hidden" name="eventKey" value={event.eventKey} />
+              <input type="hidden" name="label" value={event.label} />
+              <input type="hidden" name="occurrenceDate" value={event.date} />
+              <button type="submit" className="row-menu__item">Deze keer overslaan</button>
+            </form>
+            <form action={overrideForecastOccurrence} className="row-menu__form">
+              <input type="hidden" name="eventKey" value={event.eventKey} />
+              <input type="hidden" name="label" value={event.label} />
+              <input type="hidden" name="occurrenceDate" value={event.date} />
+              <input type="hidden" name="direction" value={event.direction} />
+              {event.accountId ? <input type="hidden" name="accountId" value={event.accountId} /> : null}
+              <FieldLabel htmlFor={`${anchor}-amount`}>Deze keer ander bedrag…</FieldLabel>
+              <div className="flex gap-2">
+                <Input id={`${anchor}-amount`} name="amount" inputMode="decimal" defaultValue={String(event.amount).replace(".", ",")} required />
+                <SubmitButton size="sm" variant="primary" pendingLabel="Bezig...">Opslaan</SubmitButton>
+              </div>
+            </form>
+          </RowMenu>
+        ) : canMutate && event.sourceType === "one_off" ? (
+          <RowMenu label={`Acties voor ${event.label} op ${formatDate(event.date)}`}>
+            <form action={removeOneOffCashEvent}>
+              <input type="hidden" name="eventId" value={event.sourceId} />
+              <button type="submit" className="row-menu__item text-error">Verwijderen</button>
+            </form>
+          </RowMenu>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+function isDoubtful(event: ForwardPlanningEvent) {
+  return event.sourceType !== "variable" && (event.status === "provisional_estimate" || event.status === "deviation");
+}
+
+function eventAnchor(event: ForwardPlanningEvent) {
+  return `post-${event.eventKey.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+}
+
+function mondayOf(date: string) {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() - ((value.getUTCDay() + 6) % 7));
+  return value.toISOString().slice(0, 10);
+}
+
+function parseHorizon(value?: string): 30 | 60 | 90 | undefined {
+  return value === "30" ? 30 : value === "60" ? 60 : value === "90" ? 90 : undefined;
 }
 
 function frequencyLabel(value: string) {

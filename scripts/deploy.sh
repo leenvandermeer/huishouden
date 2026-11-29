@@ -42,7 +42,7 @@ echo ""
 
 cd "${REPO_DIR}"
 
-log "▶  1/5  Git-versie controleren..."
+log "▶  1/6  Git-versie controleren..."
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "Git checkout ontbreekt; gebruik scripts/deploy-remote.sh." >&2
   exit 1
@@ -55,14 +55,52 @@ COMMIT="$(git rev-parse --short HEAD)"
 log "   Commit: ${COMMIT}"
 echo ""
 
-log "▶  2/5  Database starten..."
+log "▶  2/6  Database starten..."
 docker compose \
   --env-file "${ENV_FILE}" \
   -f "${COMPOSE_FILE}" \
   up -d postgres
 echo ""
 
-log "▶  3/5  Database migraties uitvoeren..."
+log "▶  3/6  Database-back-up maken..."
+BACKUP_DIR="${REPO_DIR}/backups"
+BACKUP_KEEP="${DEPLOY_BACKUP_KEEP:-10}"
+BACKUP_FILE="${BACKUP_DIR}/pre-deploy-${COMMIT}-$(date -u '+%Y%m%dT%H%M%SZ').dump"
+mkdir -p "${BACKUP_DIR}"
+chmod 700 "${BACKUP_DIR}"
+for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  if docker exec huishouden-postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1; then
+    break
+  fi
+  if [[ "${attempt}" == "12" ]]; then
+    echo "❌  Database niet bereikbaar voor de back-up; deploy gestopt." >&2
+    exit 1
+  fi
+  sleep 5
+done
+if ! (umask 077 && docker exec huishouden-postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "${BACKUP_FILE}"); then
+  rm -f "${BACKUP_FILE}"
+  echo "❌  pg_dump faalde; deploy gestopt vóór de migraties." >&2
+  exit 1
+fi
+if [[ ! -s "${BACKUP_FILE}" ]]; then
+  rm -f "${BACKUP_FILE}"
+  echo "❌  Database-back-up is leeg; deploy gestopt vóór de migraties." >&2
+  exit 1
+fi
+# Keep only the most recent deploy dumps (sorted on the UTC timestamp, not the
+# commit hash); manual backups use other names and are never touched.
+find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'pre-deploy-*.dump' -print \
+  | awk -F- '{ print $NF "\t" $0 }' \
+  | sort -r \
+  | cut -f2- \
+  | tail -n "+$((BACKUP_KEEP + 1))" \
+  | while IFS= read -r old_backup; do rm -f "${old_backup}"; done
+log "   Back-up: ${BACKUP_FILE} ($(du -h "${BACKUP_FILE}" | cut -f1))"
+log "   Terugzetten: docker exec -i huishouden-postgres sh -c 'pg_restore -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" --clean --if-exists --no-owner --single-transaction' < ${BACKUP_FILE}"
+echo ""
+
+log "▶  4/6  Database migraties uitvoeren..."
 docker compose \
   --env-file "${ENV_FILE}" \
   -f "${COMPOSE_FILE}" \
@@ -84,7 +122,7 @@ if [[ -n "${SEED_ADMIN_EMAIL:-}" && -n "${SEED_ADMIN_PASSWORD:-}" ]]; then
 fi
 echo ""
 
-log "▶  4/5  Applicatie bouwen en herstarten..."
+log "▶  5/6  Applicatie bouwen en herstarten..."
 docker compose \
   --env-file "${ENV_FILE}" \
   -f "${COMPOSE_FILE}" \
@@ -92,7 +130,7 @@ docker compose \
   up -d --build app
 echo ""
 
-log "▶  5/5  Health checks..."
+log "▶  6/6  Health checks..."
 sleep 5
 
 LOCAL_STATUS="$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "http://localhost:${APP_HOST_PORT}/api/health" 2>/dev/null || echo "000")"
@@ -116,5 +154,6 @@ fi
 echo ""
 echo "══════════════════════════════════════════════════"
 echo "  Deploy klaar — commit ${COMMIT}"
+echo "  Database-back-up: ${BACKUP_FILE}"
 echo "══════════════════════════════════════════════════"
 echo ""

@@ -12,12 +12,25 @@ const restoreTables = {
   fixed_expenses: ["id", "supplier", "category_id", "amount", "previous_amount", "frequency", "next_due_on", "valid_from", "valid_to", "created_at"],
   recurring_incomes: ["id", "label", "amount", "frequency", "next_expected_on", "valid_from", "valid_to", "created_at", "updated_at"],
   planned_cash_events: ["id", "label", "amount", "direction", "due_on", "account_id", "created_at", "updated_at"],
-  forecast_event_skips: ["id", "event_key", "label", "occurrence_date", "created_at"],
+  forecast_event_skips: ["id", "event_key", "label", "occurrence_date", "replacement_planned_event_id", "created_at"],
   report_signal_statuses: ["period_type", "period", "signal_id", "status", "updated_by", "updated_at"],
   ignored_suggestions: ["id", "suggestion_type", "suggestion_key", "label", "reason", "created_at"],
   categorization_rules: ["id", "pattern", "match_scope", "category_id", "kind", "created_from_transaction_id", "active", "created_at", "min_amount", "max_amount"],
   audit_log: ["id", "actor_user_id", "event_type", "entity_type", "entity_id", "details", "created_at"],
 } as const;
+
+/** Columns of PostgreSQL type `date` (see information_schema); restored as calendar dates. */
+export const restoreDateColumns: Partial<Record<keyof typeof restoreTables, readonly string[]>> = {
+  accounts: ["opening_balance_date", "balance_date"],
+  account_balance_observations: ["observed_on"],
+  categories: ["valid_from", "valid_to"],
+  transactions: ["booked_at"],
+  pots: ["target_date"],
+  fixed_expenses: ["next_due_on", "valid_from", "valid_to"],
+  recurring_incomes: ["next_expected_on", "valid_from", "valid_to"],
+  planned_cash_events: ["due_on"],
+  forecast_event_skips: ["occurrence_date"],
+};
 
 type RestoreTable = keyof typeof restoreTables;
 type RestoreRow = Record<string, unknown>;
@@ -242,7 +255,29 @@ async function insertFinanceTables(client: RestoreClient, snapshot: RestoreSnaps
   }
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Restore a `date` column value as 'YYYY-MM-DD'. New back-ups already contain
+ * that string. Older back-ups contain `toISOString()` of local midnight on the
+ * exporting server (e.g. 2026-03-14T23:00:00.000Z for 15 March in Amsterdam).
+ * Rounding to the nearest UTC midnight recovers the calendar date for any
+ * server offset between UTC-12 and UTC+12, independent of the restoring
+ * server's timezone. The checksum is verified before this, on the raw data.
+ */
+export function normalizeRestoreDate(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  if (ISO_DATE.test(value)) return value;
+  if (!ISO_TIMESTAMP.test(value)) return value;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return value;
+  return new Date(Math.floor((ms + DAY_MS / 2) / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
+}
+
 function normalizeRestoreValue(table: RestoreTable, column: string, value: unknown) {
+  if (restoreDateColumns[table]?.includes(column)) return normalizeRestoreDate(value) ?? null;
   if (table === "audit_log" && column === "details") return JSON.stringify(value ?? {});
   if (table === "audit_log" && column === "actor_user_id") return null;
   if (table === "pots" && column === "account_id") return value ?? null;

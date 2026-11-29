@@ -1,8 +1,25 @@
-# Financieel rekencontract 3.1.0
+# Financieel rekencontract 3.2.0
 
 Status: normatief voor Vandaag, rapportages en nieuwe resultaat-exports. Tijdzone: `Europe/Amsterdam`.
 
 Dit document beschrijft wat de financiële begrippen betekenen en hoe bedragen reproduceerbaar worden berekend. De uitvoerbare constanten en formule staan in `src/modules/finance/financial-contract.ts`; de gedeelde dagprojectie staat in `src/modules/finance/cashflow-projection.ts` (`projectCashflow`). Vandaag, Planning, Scenario, Vier antwoorden en de exports gebruiken die ene motor met dezelfde bronnen (`collectForecastSources` in de repository).
+
+## Wijzigingen in 3.2.0: seizoensfactor op het uitgaventempo
+
+Het tempo `r` blijft de mediaan van de maandtotalen (3.1.0). Elke geprojecteerde dag krijgt daarbovenop de seizoensfactor van zijn kalendermaand:
+
+```text
+factor(M) = totaal(M − 12 maanden) / gemiddelde(volledige maanden in de 6 maanden vóór M − 12)
+factor(M) = begrensd tot [0,8; 1,4], afgerond op twee decimalen
+tempo op dag d = r × factor(maand van d)      — afgerond op de cent per dag
+```
+
+- Voorbeeld: december vorig jaar was 27% hoger dan het gemiddelde van juni–november vorig jaar → factor 1,27; een dag in december telt `r × 1,27`, een dag in januari `r × factor(januari)`.
+- Alleen als de maand vorig jaar volledig gedekt is, met dezelfde dekkingsregels als het tempo (`resolveSpendingCoverage`: maanden na de meest recente eerste maand van de gedekte betaalrekeningen), en minstens 3 van de 6 basismaanden gedekt zijn. Anders is de factor 1. Zonder gedekte betaalrekening is de factor altijd 1.
+- Uitgesloten zoals bij het tempo: eenmalige posten, sparen, banksparen, beleggen, potje-opname, ontsparen, interne overboekingen en transacties zonder categorie.
+- De factor geldt voor de verwachte dagelijkse uitgaven in de brug, de dagprojectie (laagste punt, Geldroute), de wekelijkse regel in Planning en Scenario. `r` zelf (het "gewone tempo") verandert niet.
+- In de brug staat bij "Dagelijkse uitgaven" een korte regel per maand in de cyclus met factor ≠ 1, bijvoorbeeld "December: +27% t.o.v. normaal (vorig jaar)". De filtersregel van de Vandaag-CSV vermeldt dan `seasonal=2026-12:1.27`.
+- Code: `estimateSeasonalFactors` in `forecast-variable-expenses.ts`, toegepast in `projectCashflow` (`seasonalFactors`). De transactiehistorie voor de projectie loopt daarom 18 maanden terug.
 
 ## Wijzigingen in 3.1.0
 
@@ -72,11 +89,12 @@ Startsaldo `S₀` = stand van de actieve **betaalrekeningen**. Spaar- en beleggi
 
 ```text
 dag 0 (peildatum):   B = S₀ − uitgaven(0) − reserveringen(0); Bpre(0) = B; B += inkomsten(0)
-dag d ∈ (asOf, H]:    B(d) = B(d−1) − r − Σuitgaven(d) − Σreserveringen(d)
+dag d ∈ (asOf, H]:    B(d) = B(d−1) − r × factor(maand van d) − Σuitgaven(d) − Σreserveringen(d)
                       Bpre(d) = B(d)          (vóór de inkomsten van die dag)
                       B(d) += Σinkomsten(d)
 ```
 
+- `factor` = sinds 3.2.0 de seizoensfactor van de kalendermaand (1 zonder volledige historie; zie Wijzigingen in 3.2.0).
 - `r` = sinds 3.1.0 de mediaan van de totale variabele maanduitgaven over de laatste zes volledige maanden gedeeld door 365,25 / 12 (in 3.0.0: de som van de mediane dagtempo's per categorie; zie Uitgaventempo).
 - **Uitgaven**: alle herhalingen van vaste lasten binnen H, eenmalig geplande posten (`planned_cash_events`) op hun datum. **Reserveringen**: maandreserveringen van potjes op de laatste dag van iedere maand.
 - **Inkomsten**: alle structurele inkomens binnen H plus geplande bijschrijvingen. Bedrag naar zekerheid: handmatig of hoge zekerheid → mediaanbedrag; gemiddelde zekerheid → laagste waargenomen bedrag; lage zekerheid of afwijking → laagste bedrag én twee dagen later.
