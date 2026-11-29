@@ -108,6 +108,81 @@ export function buildHistoricalDailyRates(input: {
   }));
 }
 
+export interface SpendingCoverageAccount {
+  id: string;
+  type: string;
+  ownAccount: boolean;
+  excludedFromImport?: boolean;
+  archived?: boolean;
+  /** YYYY-MM of the account's first transaction (usually a partial import month). */
+  firstMonth?: string | null;
+}
+
+/**
+ * Which months the spending tempo may use. Coverage is decided by own, active payment
+ * accounts (betaalrekening, not archived, not excluded from import) that already have at
+ * least one complete month after their first, partial month. The latest first month among
+ * those wins, so every month used is complete for all of them. Accounts without a complete
+ * month do not shift the coverage (their transactions still count in the covered months);
+ * savings and investment accounts never decide it. Without any covered payment account the
+ * tempo is uncertain: `covered` is false and the caller applies the short-history buffer.
+ */
+export function resolveSpendingCoverage(accounts: SpendingCoverageAccount[], asOf: string) {
+  const lastCompleteFirstMonth = shiftMonth(asOf.slice(0, 7), -2);
+  const payment = accounts.filter((account) => account.type === "betaalrekening" && account.ownAccount && !account.excludedFromImport && !account.archived && account.firstMonth);
+  const covered = payment.filter((account) => (account.firstMonth as string) <= lastCompleteFirstMonth);
+  if (covered.length) {
+    return {
+      covered: true as const,
+      firstCoveredMonth: covered.map((account) => account.firstMonth as string).sort().at(-1),
+      coveredAccountIds: covered.map((account) => account.id),
+    };
+  }
+  return { covered: false as const, firstCoveredMonth: undefined, coveredAccountIds: [] as string[] };
+}
+
+/**
+ * Daily tempo and history flag for the projection (rekencontract 3.1). With covered payment
+ * accounts: the median monthly total over the covered complete months. Without them the
+ * tempo never silently drops to 0: the complete months of the payment accounts' history are
+ * used, or, with none at all, the spending so far this month (including the first partial
+ * month) per elapsed day; in both cases `limitedSpendingHistory` is set so the uncertainty
+ * buffer applies.
+ */
+export function estimateSpendingTempo(input: {
+  asOf: string;
+  categoryIds: string[];
+  transactions: SpendingHistoryTransaction[];
+  accounts: SpendingCoverageAccount[];
+}) {
+  const coverage = resolveSpendingCoverage(input.accounts, input.asOf);
+  if (coverage.covered) {
+    const rows = buildHistoricalDailyRates({ asOf: input.asOf, categoryIds: input.categoryIds, transactions: input.transactions, firstCoveredMonth: coverage.firstCoveredMonth });
+    return { rows, coverage, dailyVariableRate: estimateDailyVariableRate(rows), limitedSpendingHistory: hasLimitedSpendingHistory(rows) };
+  }
+  const paymentFirstMonth = input.accounts
+    .filter((account) => account.type === "betaalrekening" && account.ownAccount && !account.excludedFromImport && !account.archived && account.firstMonth)
+    .map((account) => account.firstMonth as string)
+    .sort()[0];
+  const asOfMonth = input.asOf.slice(0, 7);
+  // Partial months count here: the short history is better than no tempo at all.
+  const rows = buildHistoricalDailyRates({
+    asOf: input.asOf,
+    categoryIds: input.categoryIds,
+    transactions: input.transactions,
+    firstCoveredMonth: paymentFirstMonth ? shiftMonth(paymentFirstMonth, -1) : asOfMonth,
+  });
+  if (monthlySpendingTotals(rows).length) {
+    return { rows, coverage, dailyVariableRate: estimateDailyVariableRate(rows), limitedSpendingHistory: true };
+  }
+  const included = new Set(input.categoryIds.filter((categoryId) => !(NON_SPENDING_CATEGORY_IDS as readonly string[]).includes(categoryId)));
+  const monthToDate = input.transactions
+    .filter((transaction) => transaction.amount < 0 && !transaction.oneOff && included.has(transaction.categoryId) && transaction.date.slice(0, 7) === asOfMonth && transaction.date <= input.asOf)
+    .reduce((sum, transaction) => sum + Math.abs(transaction.amount), 0);
+  const elapsedDays = Math.max(Number(input.asOf.slice(8, 10)), 1);
+  return { rows, coverage, dailyVariableRate: roundMoney(monthToDate / elapsedDays), limitedSpendingHistory: true };
+}
+
 /** True when history exists but covers fewer than three complete months. */
 export function hasLimitedSpendingHistory(rows: ForecastVariableExpenseRow[]) {
   const months = monthlySpendingTotals(rows).length;

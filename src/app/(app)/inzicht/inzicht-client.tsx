@@ -11,7 +11,8 @@ import { ArrowLeft, ArrowRight, Download } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, PageHeader, StatusBadge } from "@/components/ui";
 import { ReportNavigation, type ReportDestinationId } from "@/components/finance/report-navigation";
-import { downloadCsvFile, encodeExcelCsv } from "@/lib/csv";
+import { downloadCsvFile } from "@/lib/csv";
+import { buildYearMatrix, yearMatrixToCsv, type YearMatrix as YearMatrixData, type YearMatrixRow as YearMatrixRowData } from "@/modules/finance/year-matrix";
 import { observeTheme, readChartTheme, type ChartTheme } from "@/lib/chart-theme";
 import { getReportDestination, parseReportSlug } from "@/lib/report-destinations";
 import { formatCurrency, formatMonthLabel, formatShortMonth } from "@/lib/format";
@@ -48,7 +49,7 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
   const categoryBenchmark = useMemo(() => getExpenseCategoryBenchmark(insight.categorySeries, selectedRow?.month), [insight.categorySeries, selectedRow?.month]);
   const monthLabel = selectedRow ? formatMonthLabel(selectedRow.month) : "Geen maand";
   const netAfterNormalExpenses = selectedRow ? selectedRow.income + selectedRow.withdrawals - selectedRow.spendableExpenses : 0;
-  const yearRows = useMemo(() => buildYearRows(insight.balanceSeries, insight.categorySeries, year), [insight.balanceSeries, insight.categorySeries, year]);
+  const yearMatrix = useMemo(() => buildYearMatrix(insight.balanceSeries, insight.categorySeries, year), [insight.balanceSeries, insight.categorySeries, year]);
   const fixedMonthlyTotal = fixedExpenses.reduce((sum, expense) => sum + monthlyFixedAmount(expense), 0);
   const decisionInsights = useMemo(() => buildDecisionInsights({ rows: insight.balanceSeries, selectedMonth: selectedRow?.month, safeToSpend, lowestBalance, fixedMonthlyTotal }), [insight.balanceSeries, selectedRow?.month, safeToSpend, lowestBalance, fixedMonthlyTotal]);
   const spendableNet = selectedRow?.spendableNet ?? 0;
@@ -179,13 +180,13 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
             <CardHead
               title={`Het jaar ${year}`}
               aside={
-                <Button size="sm" variant="secondary" onClick={() => downloadYearCsv(yearRows, year)}>
+                <Button size="sm" variant="secondary" onClick={() => downloadYearCsv(yearMatrix)}>
                   <Download aria-hidden="true" size={14} />
                   Download CSV
                 </Button>
               }
             />
-            <YearMatrix rows={yearRows.rows} months={yearRows.months} />
+            <YearMatrix matrix={yearMatrix} />
           </section>
         </section>
       ) : null}
@@ -465,34 +466,77 @@ function CategoryBenchmark({ rows, month }: { rows: Array<CategoryRow & { averag
   );
 }
 
-function YearMatrix({ rows, months }: { rows: YearMatrixRow[]; months: string[] }) {
+function YearMatrix({ matrix }: { matrix: YearMatrixData }) {
+  const { months, blocks } = matrix;
+  const columnCount = months.length + 3;
+  const summaryCell = "year-matrix-summary border-l border-border bg-[var(--color-surface)] px-2 text-right font-semibold tabular-nums";
   return (
-    <div className="table-responsive">
-      <table className="data-table-modern w-full min-w-[72rem] border-collapse text-xs">
+    <div className="table-responsive year-matrix">
+      <table className="data-table-modern w-full min-w-[64rem] border-collapse text-xs">
         <thead className="border-b border-border text-[var(--color-text-muted)]">
           <tr>
-            <th className="sticky left-0 z-10 bg-[var(--color-panel-strong)] py-2 pr-3 text-left">Post</th>
+            <th className="year-matrix-post sticky left-0 z-20 bg-[var(--color-panel-strong)] py-2 pr-3 text-left">Post</th>
             {months.map((month) => (
-              <th key={month} className="px-2 py-2 text-right">{formatShortMonth(month)}</th>
+              <th key={month} className="whitespace-nowrap px-1 py-2 text-right">{formatShortMonth(month)}</th>
             ))}
-            <th className="px-2 py-2 text-right">Jaar/eind</th>
-            <th className="py-2 pl-2 text-right">Gem.</th>
+            <th className={`${summaryCell} py-2`}>Jaar</th>
+            <th className={`${summaryCell} py-2`}>Gem.</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border">
-          {rows.map((row) => (
-            <tr key={row.label} className={row.strong ? "bg-[var(--color-surface)]" : "bg-[var(--color-panel-strong)]"}>
-              <td className="sticky left-0 z-10 bg-inherit py-2 pr-3 text-left text-[var(--color-text)]">{row.label}</td>
-              {row.values.map((value, index) => (
-                <td key={`${row.label}-${months[index]}`} className={cellClass(value, row.invertTone)}>{formatMatrixCurrency(value)}</td>
-              ))}
-              <td className={cellClass(row.total, row.invertTone, true)}>{formatMatrixCurrency(row.total)}</td>
-              <td className={cellClass(row.average, row.invertTone, true)}>{formatMatrixCurrency(row.average)}</td>
+        {blocks.map((block) => (
+          <tbody key={block.id} className={block.id === "savings" || block.id === "balances" ? "year-matrix-block text-[var(--color-text-muted)]" : "year-matrix-block"}>
+            <tr className="year-matrix-block-head">
+              <th colSpan={block.id === "balances" ? columnCount - 2 : columnCount} scope="colgroup" className="pb-1 pt-5 text-left font-normal">
+                <span className={`sticky left-0 text-[0.6rem] uppercase tracking-[0.2em] text-[var(--color-text-subtle)] ${block.id === "balances" ? "italic" : ""}`}>{block.title}</span>
+              </th>
+              {block.id === "balances" ? (
+                <>
+                  <th className="year-matrix-summary border-l border-border bg-[var(--color-surface)] px-2 pb-1 pt-5 text-right text-[0.6rem] font-normal italic text-[var(--color-text-subtle)]">eind</th>
+                  <th className="year-matrix-summary border-l border-border bg-[var(--color-surface)] px-2 pb-1 pt-5" />
+                </>
+              ) : null}
             </tr>
-          ))}
-        </tbody>
+            {block.rows.map((row) => (
+              <YearMatrixTableRow key={`${block.id}-${row.label}`} row={row} months={months} summaryCell={summaryCell} />
+            ))}
+          </tbody>
+        ))}
       </table>
     </div>
+  );
+}
+
+function YearMatrixTableRow({ row, months, summaryCell }: { row: YearMatrixRowData; months: string[]; summaryCell: string }) {
+  const isResult = row.variant === "result";
+  const resultTone = (row.total ?? 0) < 0 ? "year-matrix-result--negative" : "year-matrix-result--positive";
+  const rowClass = isResult ? `year-matrix-result ${resultTone}` : row.variant === "total" ? "year-matrix-total" : "";
+  const labelClass = row.variant === "sub"
+    ? "pl-4 text-[var(--color-text-muted)]"
+    : row.variant === "oneOff"
+      ? "pl-4 text-[0.68rem] text-[var(--color-text-subtle)]"
+      : row.variant === "muted" || row.variant === "balance"
+        ? "text-[var(--color-text-muted)]"
+        : "text-[var(--color-text)]";
+  const weight = isResult || row.variant === "total" ? "font-semibold" : "font-normal";
+  const size = isResult ? "text-[0.8rem]" : row.variant === "oneOff" ? "text-[0.68rem]" : "";
+  const valueTone = (value: number | null) => {
+    if (value === null) return "text-[var(--color-text-subtle)]";
+    if (isResult) return value < 0 ? "text-[var(--color-warning)]" : "text-[var(--color-success)]";
+    if (row.variant === "oneOff") return "text-[var(--color-text-subtle)]";
+    if (row.variant === "muted" || row.variant === "balance" || row.variant === "sub") return "text-[var(--color-text-muted)]";
+    return "text-[var(--color-text)]";
+  };
+  return (
+    <tr className={rowClass}>
+      <td className={`year-matrix-post sticky left-0 z-10 whitespace-nowrap py-2 pr-3 text-left ${weight} ${size} ${labelClass}`}>{row.label}</td>
+      {row.values.map((value, index) => (
+        <td key={`${row.label}-${months[index]}`} className={`whitespace-nowrap px-1 py-2 text-right tabular-nums ${weight} ${size} ${valueTone(value)}`}>{formatMatrixCurrency(value)}</td>
+      ))}
+      <td className={`${summaryCell} whitespace-nowrap py-2 ${size} ${valueTone(row.total)}`}>
+        {formatMatrixCurrency(row.total)}
+      </td>
+      <td className={`${summaryCell} whitespace-nowrap py-2 ${size} ${valueTone(row.average)}`}>{formatMatrixCurrency(row.average)}</td>
+    </tr>
   );
 }
 
@@ -575,58 +619,12 @@ function EChartsPanel({ option, className, onDataPointClick }: { option: (theme:
   return <div ref={ref} className={className} data-testid="financial-chart" role="img" aria-label="Interactieve financiële grafiek; dezelfde gegevens staan ook in tekst op deze pagina." />;
 }
 
-interface YearMatrixRow {
-  label: string;
-  values: Array<number | null>;
-  total: number | null;
-  average: number | null;
-  strong?: boolean;
-  invertTone?: boolean;
-}
-
-function buildYearRows(rows: BalanceRow[], categoryRows: DashboardInsight["categorySeries"], year: string) {
-  const months = Array.from({ length: 12 }, (_, index) => `${year}-${String(index + 1).padStart(2, "0")}`);
-  const byMonth = new Map(rows.map((row) => [row.month, row]));
-  const monthsWithData = new Set([...rows.map((row) => row.month), ...categoryRows.map((row) => row.month)]);
-  const categoryAmount = (month: string, kind: CategoryRow["kind"]) => categoryRows.filter((row) => row.month === month && row.kind === kind).reduce((sum, row) => sum + row.amount, 0);
-  const specs = [
-    { label: "Inkomsten", type: "flow", get: (row?: BalanceRow) => row?.income ?? 0 },
-    { label: "Vaste lasten", type: "flow", get: (_row: BalanceRow | undefined, month: string) => categoryAmount(month, "vaste_last") },
-    { label: "Variabele uitgaven", type: "flow", get: (_row: BalanceRow | undefined, month: string) => categoryAmount(month, "variabele_uitgave") },
-    { label: "Reserveringen", type: "flow", get: (_row: BalanceRow | undefined, month: string) => categoryAmount(month, "reservering") },
-    { label: "Gewone uitgaven totaal", type: "flow", get: (row?: BalanceRow) => row?.spendableExpenses ?? 0 },
-    { label: "Naar sparen", type: "flow", get: (row?: BalanceRow) => row?.savings ?? 0 },
-    { label: "Uit sparen/buffer", type: "flow", get: (row?: BalanceRow) => row?.withdrawals ?? 0 },
-    { label: "Beleggen", type: "flow", get: (row?: BalanceRow) => row?.investments ?? 0 },
-    { label: "Onder aan de streep", type: "flow", get: (row?: BalanceRow) => row?.spendableNet ?? 0, strong: true, invertTone: true },
-    { label: "Saldo betaalrekeningen", type: "balance", get: (row?: BalanceRow) => row?.paymentBalance ?? 0, strong: true, invertTone: true },
-    { label: "Saldo spaarrekeningen", type: "balance", get: (row?: BalanceRow) => row?.savingsBalance ?? 0, strong: true, invertTone: true },
-    { label: "Totaal saldo", type: "balance", get: (row?: BalanceRow) => row?.totalBalance ?? 0, strong: true, invertTone: true },
-  ];
-  const matrixRows = specs.map((spec) => {
-    const values = months.map((month) => (monthsWithData.has(month) ? roundMoney(spec.get(byMonth.get(month), month)) : null));
-    const knownValues = values.filter((value): value is number => value !== null);
-    const total = knownValues.length ? roundMoney(spec.type === "balance" ? knownValues.at(-1) ?? 0 : knownValues.reduce((sum, value) => sum + value, 0)) : null;
-    const average = total === null ? null : roundMoney(knownValues.reduce((sum, value) => sum + value, 0) / Math.max(1, knownValues.length));
-    return { label: spec.label, values, total, average, strong: spec.strong, invertTone: spec.invertTone };
-  });
-  return { months, rows: matrixRows };
-}
-
-function downloadYearCsv(yearData: ReturnType<typeof buildYearRows>, year: string) {
-  const headers = ["Post", ...yearData.months.map((month) => formatMonthLabel(month)), "Jaartotaal / eindsaldo", "Gemiddelde"];
-  const rows = yearData.rows.map((row) => [row.label, ...row.values, row.total, row.average]);
-  downloadCsvFile(`huishouden-jaaroverzicht-${year}.csv`, encodeExcelCsv([headers, ...rows]));
-}
-
-function cellClass(value: number | null, invertTone = false, strong = false) {
-  if (value === null) return `px-2 py-2 text-right tabular-nums ${strong ? "font-medium" : "font-normal"} text-[var(--color-text-subtle)]`;
-  const tone = value < 0 ? (invertTone ? "text-[var(--color-warning)]" : "text-[var(--color-success)]") : value > 0 && invertTone ? "text-[var(--color-success)]" : "text-[var(--color-text)]";
-  return `px-2 py-2 text-right tabular-nums ${strong ? "font-medium" : "font-normal"} ${tone}`;
+function downloadYearCsv(matrix: YearMatrixData) {
+  downloadCsvFile(`huishouden-jaaroverzicht-${matrix.year}.csv`, yearMatrixToCsv(matrix, formatMonthLabel));
 }
 
 function formatMatrixCurrency(value: number | null) {
-  return value === null ? "-" : formatCurrency(value);
+  return value === null ? "—" : formatCurrency(value);
 }
 
 function monthlyFixedAmount(expense: FixedExpense) {

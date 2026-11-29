@@ -8,7 +8,7 @@ import { marketCategories, marketMappingRules } from "./market-mapping";
 import { ownCounterAccountSql } from "./historical-match";
 import { RULE_APPLICATION_ORDER_SQL, ruleAmountRangeIdSuffix, ruleAmountRangeSql, validateRuleAmountRange } from "./rule-amount-range";
 import type { Account, CategorizationRule, CategorizationRuleScope, Category, FixedExpense, FixedExpenseCandidate, RecurringIncome, SavingsPot, Transaction } from "./types";
-import { buildHistoricalDailyRates, estimateDailyVariableRate, hasLimitedSpendingHistory } from "./forecast-variable-expenses";
+import { estimateSpendingTempo } from "./forecast-variable-expenses";
 import { FINANCIAL_CONTRACT_VERSION, NON_SPENDING_CATEGORY_IDS, STRUCTURAL_INCOME_CATEGORY_IDS, notNonSpendingCategorySql, savingsDepositCategorySql, savingsTransferCategorySql, type ForecastHorizonReason } from "./financial-contract";
 import { paymentAccountsBalance, projectCashflow, type CashflowProjection, type ProjectionSource } from "./cashflow-projection";
 import { notManuallyCategorizedSql } from "./category-protection";
@@ -16,8 +16,8 @@ import { installmentLabel, limitByInstallments, parseInstallment } from "./insta
 import { classifyOneOffTransactions, markFinancedFromSavings, type OneOffInputTransaction } from "./one-off-transactions";
 import { estimateStatus, type ForecastConfidence, type ForecastEvidenceStatus } from "./forecast-evidence";
 import type { FinanceDataset } from "./bank-import";
-import type { ReportSignalStatusRecord, ReportSignalStatusValue } from "./report-signal-status";
 import { buildAccountBalanceHistory } from "./account-balance-history";
+import { BUSINESS_INCOME_CATEGORY_ID, BUSINESS_SALARY_CAP_SETTING, DEFAULT_BUSINESS_SALARY_CAP, normalizeBusinessSalaryCap, splitBusinessIncomeByMonth } from "./business-income";
 
 export interface ImportResult {
   importId: string;
@@ -124,6 +124,8 @@ export interface DashboardSummary {
     spendableNet: number;
     /** Part of spendableExpenses that is one-off (eenmalige grote posten). */
     oneOffExpenses: number;
+    /** Part of the variable expenses (kind variabele_uitgave) that is one-off. */
+    oneOffVariableExpenses: number;
     /** Part of income that is one-off. */
     oneOffIncome: number;
     oneOffItems: OneOffItem[];
@@ -272,26 +274,18 @@ export interface MonthClosure {
   updatedAt: string;
 }
 
-export async function getReportSignalStatusesFromDatabase(period: string, periodType: "month" | "quarter" | "year"): Promise<ReportSignalStatusRecord[]> {
-  const result = await query<{ signal_id: string; status: ReportSignalStatusValue; updated_at: string }>(
-    `select signal_id, status, to_char(updated_at, 'YYYY-MM-DD"T"HH24:MI:SSOF') as updated_at
-     from report_signal_statuses
-     where period_type = $1 and period = $2
-     order by updated_at desc`,
-    [periodType, period],
-  );
-  return result.rows.map((row) => ({ signalId: row.signal_id, status: row.status, updatedAt: row.updated_at }));
+/** Salary cap per calendar month for business income; the default when nothing is stored. */
+export async function getBusinessSalaryCapFromDatabase(): Promise<number> {
+  const result = await query<{ value: unknown }>("select value from app_settings where key = $1", [BUSINESS_SALARY_CAP_SETTING]);
+  return result.rows[0] ? normalizeBusinessSalaryCap(result.rows[0].value) : DEFAULT_BUSINESS_SALARY_CAP;
 }
 
-export async function upsertReportSignalStatus(input: { period: string; periodType: "month" | "quarter" | "year"; signalId: string; status: ReportSignalStatusValue; userId: string }) {
+export async function saveBusinessSalaryCap(input: { cap: number; userId: string }) {
   await query(
-    `insert into report_signal_statuses (period_type, period, signal_id, status, updated_by, updated_at)
-     values ($1, $2, $3, $4, $5, now())
-     on conflict (period_type, period, signal_id) do update set
-       status = excluded.status,
-       updated_by = excluded.updated_by,
-       updated_at = now()`,
-    [input.periodType, input.period, input.signalId, input.status, input.userId],
+    `insert into app_settings (key, value, updated_by, updated_at)
+     values ($1, to_jsonb($2::numeric), $3, now())
+     on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()`,
+    [BUSINESS_SALARY_CAP_SETTING, input.cap, input.userId],
   );
 }
 
@@ -730,6 +724,12 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
              and ${notNonSpendingCategorySql("t.category_id")}
              and coalesce(t.one_off_override, t.one_off_auto)
          ), 0)::text as one_off_expenses,
+         coalesce(sum(abs(t.amount)) filter (
+           where t.amount < 0
+             and t.kind = 'variabele_uitgave'
+             and ${notNonSpendingCategorySql("t.category_id")}
+             and coalesce(t.one_off_override, t.one_off_auto)
+         ), 0)::text as one_off_variable_expenses,
          coalesce(sum(t.amount) filter (
            where t.amount > 0
              and t.kind <> 'interne_overboeking'
@@ -945,7 +945,7 @@ export interface ForecastSourceBundle {
  * investments, internal transfers and one-off expenses.
  */
 export async function collectForecastSources(asOf = amsterdamDateString()): Promise<ForecastSourceBundle> {
-  const [accountResult, plannedIncomeResult, fixedExpenses, incomeHistoryResult, spendingHistoryResult, ignoredIncomeResult, skippedEventResult, plannedEventResult, pots, sourceAccounts] = await Promise.all([
+  const [accountResult, plannedIncomeResult, fixedExpenses, incomeHistoryResult, spendingHistoryResult, coverageAccountResult, businessSalaryCap, ignoredIncomeResult, skippedEventResult, plannedEventResult, pots, sourceAccounts] = await Promise.all([
     query<{ id: string; name: string; type: Account["type"]; balance: string }>("select id, name, type, balance::text from accounts where archived_at is null order by name"),
     query<{ id: string; label: string; amount: string; frequency: FixedExpense["frequency"]; next_expected_on: string }>(
       `select id, label, amount::text, frequency, to_char(next_expected_on, 'YYYY-MM-DD') as next_expected_on
@@ -973,28 +973,29 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
        limit 160`,
       [STRUCTURAL_INCOME_CATEGORY_IDS, asOf],
     ),
-    query<{ category_id: string; booked_on: string; amount: string; one_off: boolean; first_month: string | null }>(
-      `with eligible as (
-         select t.* from transactions t join accounts a on a.id = t.account_id
-         where a.archived_at is null and t.booked_at <= $1::date
-       ), coverage as (
-         select to_char(max(first_month), 'YYYY-MM') as first_month from (
-           select account_id, date_trunc('month', min(booked_at)) as first_month
-           from eligible group by account_id
-         ) a
-       )
-       select e.category_id, to_char(e.booked_at, 'YYYY-MM-DD') as booked_on, e.amount::text, ${oneOffSql("e")} as one_off, coverage.first_month
-       from coverage
-       left join eligible e
-         on e.amount < 0
-        and e.kind <> 'interne_overboeking'
-        and e.internal_transfer_group is null
-        and e.category_id is not null
-        and not (e.category_id = any($2::text[]))
-        and e.booked_at >= date_trunc('month', $1::date) - interval '6 months'
-        and e.booked_at < date_trunc('month', $1::date)`,
+    query<{ category_id: string; booked_on: string; amount: string; one_off: boolean }>(
+      // Six months before asOf plus this month so far (the latter only for the no-coverage fallback).
+      `select t.category_id, to_char(t.booked_at, 'YYYY-MM-DD') as booked_on, t.amount::text, ${oneOffSql("t")} as one_off
+       from transactions t
+       join accounts a on a.id = t.account_id
+       where a.archived_at is null
+         and t.amount < 0
+         and t.kind <> 'interne_overboeking'
+         and t.internal_transfer_group is null
+         and t.category_id is not null
+         and not (t.category_id = any($2::text[]))
+         and t.booked_at >= date_trunc('month', $1::date) - interval '6 months'
+         and t.booked_at <= $1::date`,
       [asOf, NON_SPENDING_CATEGORY_IDS],
     ),
+    query<{ id: string; type: Account["type"]; own_account: boolean; excluded_from_import: boolean; first_month: string | null }>(
+      `select a.id, a.type, a.own_account, a.excluded_from_import,
+              (select to_char(min(t.booked_at), 'YYYY-MM') from transactions t where t.account_id = a.id and t.booked_at <= $1::date) as first_month
+       from accounts a
+       where a.archived_at is null`,
+      [asOf],
+    ),
+    getBusinessSalaryCapFromDatabase(),
     query<{ suggestion_key: string }>("select suggestion_key from ignored_suggestions where suggestion_type = 'income_candidate'"),
     query<{ event_key: string }>("select event_key from forecast_event_skips where occurrence_date >= $1::date - interval '1 day'", [asOf]),
     query<{ id: string; label: string; amount: string; direction: "income" | "expense"; due_on: string; account_name: string | null }>(
@@ -1037,16 +1038,16 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
   }));
   const managedIncomeKeys = new Set(plannedIncomes.map((income) => normalizedSupplierKey(income.label)));
   const ignoredIncomeKeys = new Set(ignoredIncomeResult.rows.map((row) => row.suggestion_key));
-  const inferredIncomes = inferRecurringIncomes(incomeHistoryResult.rows, asOf).filter(
+  const inferredIncomes = inferRecurringIncomes(incomeHistoryResult.rows, asOf, { businessSalaryCap }).filter(
     (income) => !managedIncomeKeys.has(normalizedSupplierKey(income.label)) && !ignoredIncomeKeys.has(income.candidateId),
   );
   const incomeSources = [...plannedIncomes, ...inferredIncomes];
 
-  const firstCoveredMonth = spendingHistoryResult.rows[0]?.first_month ?? undefined;
-  const spendingRows = buildHistoricalDailyRates({
+  // Coverage comes from payment accounts with at least one complete month (resolveSpendingCoverage).
+  const spendingTempo = estimateSpendingTempo({
     asOf,
     categoryIds: variableCategoryResult.rows.map((row) => row.id),
-    firstCoveredMonth,
+    accounts: coverageAccountResult.rows.map((row) => ({ id: row.id, type: row.type, ownAccount: row.own_account, excludedFromImport: row.excluded_from_import, firstMonth: row.first_month })),
     transactions: spendingHistoryResult.rows
       .filter((row) => row.category_id && row.booked_on)
       .map((row) => ({ categoryId: row.category_id, date: row.booked_on, amount: Number(row.amount), oneOff: row.one_off })),
@@ -1125,8 +1126,8 @@ export async function collectForecastSources(asOf = amsterdamDateString()): Prom
   return {
     asOf,
     openingBalance,
-    dailyVariableRate: estimateDailyVariableRate(spendingRows),
-    limitedSpendingHistory: hasLimitedSpendingHistory(spendingRows),
+    dailyVariableRate: spendingTempo.dailyVariableRate,
+    limitedSpendingHistory: spendingTempo.limitedSpendingHistory,
     sources,
     skippedEventKeys,
     incomeSources,
@@ -1198,7 +1199,11 @@ async function getDashboardCashflowForecast(): Promise<DashboardCashflowForecast
 export function inferRecurringIncomes(
   rows: Array<{ id: string; label: string; amount: string; booked_on: string; category_id: string | null }>,
   asOf: string,
+  options: { businessSalaryCap?: number } = {},
 ) {
+  // Structural income from the own business is at most the salary cap per occurrence;
+  // the rest is extra withdrawal (business-income.ts).
+  const businessSalaryCap = options.businessSalaryCap ?? DEFAULT_BUSINESS_SALARY_CAP;
   const groups = new Map<string, typeof rows>();
   for (const row of rows) {
     if (row.booked_on > asOf || !Number.isFinite(Number(row.amount)) || Number(row.amount) <= 0) continue;
@@ -1212,16 +1217,20 @@ export function inferRecurringIncomes(
       const sorted = [...group].sort((a, b) => b.booked_on.localeCompare(a.booked_on));
       const frequency = detectRecurringFrequency(sorted.map((row) => row.booked_on)) ?? "maandelijks";
       // Calendar income may be split across dates; four-weekly income is per payment day.
-      const byPeriod = new Map<string, { amount: number; latestDate: string }>();
+      const byPeriod = new Map<string, { amount: number; businessAmount: number; latestDate: string }>();
       for (const row of sorted) {
         const period = frequency === "vierwekelijks" ? row.booked_on : row.booked_on.slice(0, 7);
         const current = byPeriod.get(period);
+        const business = row.category_id === BUSINESS_INCOME_CATEGORY_ID;
         byPeriod.set(period, {
-          amount: (current?.amount ?? 0) + Number(row.amount),
+          amount: (current?.amount ?? 0) + (business ? 0 : Number(row.amount)),
+          businessAmount: (current?.businessAmount ?? 0) + (business ? Number(row.amount) : 0),
           latestDate: current && current.latestDate > row.booked_on ? current.latestDate : row.booked_on,
         });
       }
-      const periods = Array.from(byPeriod.values()).sort((a, b) => b.latestDate.localeCompare(a.latestDate)).slice(0, 6);
+      const periods = Array.from(byPeriod.values())
+        .map((period) => ({ amount: period.amount + Math.min(period.businessAmount, businessSalaryCap), latestDate: period.latestDate }))
+        .sort((a, b) => b.latestDate.localeCompare(a.latestDate)).slice(0, 6);
       if (periods.length < 2) return [];
       const staleAfterDays = frequency === "jaarlijks" ? 550 : frequency === "kwartaal" ? 190 : 62;
       if (daysBetween(periods[0].latestDate, asOf) > staleAfterDays) return [];
@@ -1312,6 +1321,12 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
              and ${notNonSpendingCategorySql("t.category_id")}
              and coalesce(t.one_off_override, t.one_off_auto)
          ), 0)::text as one_off_expenses,
+         coalesce(sum(abs(t.amount)) filter (
+           where t.amount < 0
+             and t.kind = 'variabele_uitgave'
+             and ${notNonSpendingCategorySql("t.category_id")}
+             and coalesce(t.one_off_override, t.one_off_auto)
+         ), 0)::text as one_off_variable_expenses,
          coalesce(sum(t.amount) filter (
            where t.amount > 0
              and t.kind <> 'interne_overboeking'
@@ -1361,6 +1376,17 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
     getCategoryReviewCount(),
   ]);
 
+  const [businessResult, businessSalaryCap] = await Promise.all([
+    query<{ booked_on: string; amount: string; category_id: string }>(
+      `select to_char(t.booked_at, 'YYYY-MM-DD') as booked_on, t.amount::text, t.category_id
+       from transactions t
+       join accounts a on a.id = t.account_id
+       where a.archived_at is null
+         and t.kind <> 'interne_overboeking'
+         and t.category_id in ('inkomsten-onderneming', 'onderneming-extra')`,
+    ),
+    getBusinessSalaryCapFromDatabase(),
+  ]);
   const accounts = accountsResult.rows.map(mapAccount);
   const totalBalance = roundMoney(accounts.reduce((sum, account) => sum + account.balance, 0));
   const paymentBalance = roundMoney(accounts.filter((account) => account.type === "betaalrekening").reduce((sum, account) => sum + account.balance, 0));
@@ -1377,14 +1403,43 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
     reviewCount,
     latestMonth: balanceSeries.at(-1)?.month,
     balanceSeries,
-    categorySeries: categoryResult.rows.map((row) => ({
-      month: row.month,
-      categoryId: row.category_id ?? undefined,
-      label: row.category_name,
-      kind: row.kind,
-      amount: Number(row.amount),
-    })),
+    categorySeries: splitBusinessCategorySeries(
+      categoryResult.rows.map((row) => ({
+        month: row.month,
+        categoryId: row.category_id ?? undefined,
+        label: row.category_name,
+        kind: row.kind,
+        amount: Number(row.amount),
+      })),
+      businessResult.rows.map((row) => ({ date: row.booked_on, amount: Number(row.amount), categoryId: row.category_id })),
+      businessSalaryCap,
+    ),
   };
+}
+
+/**
+ * Category series with business income split per month into "Onderneming" (salary) and
+ * "Onderneming extra" (above the cap plus explicit extra). A month whose business net is
+ * negative keeps that shortfall as an outgoing row, so totals do not change.
+ */
+export function splitBusinessCategorySeries(
+  rows: DashboardInsight["categorySeries"],
+  businessRows: Array<{ date: string; amount: number; categoryId: string }>,
+  cap: number,
+): DashboardInsight["categorySeries"] {
+  const months = splitBusinessIncomeByMonth(businessRows, cap);
+  if (!months.length) return rows;
+  const nameOf = (categoryId: string, fallback: string) => rows.find((row) => row.categoryId === categoryId)?.label ?? fallback;
+  const salaryLabel = nameOf("inkomsten-onderneming", "Onderneming");
+  const extraLabel = nameOf("onderneming-extra", "Onderneming extra");
+  const kept = rows.filter((row) => row.categoryId !== "inkomsten-onderneming" && row.categoryId !== "onderneming-extra");
+  const split = months.flatMap((month) => [
+    ...(month.salary > 0 ? [{ month: month.month, categoryId: "inkomsten-onderneming", label: salaryLabel, kind: "bijschrijving" as const, amount: month.salary }] : []),
+    ...(month.extra > 0 ? [{ month: month.month, categoryId: "onderneming-extra", label: extraLabel, kind: "bijschrijving" as const, amount: month.extra }] : []),
+    ...(month.extra < 0 ? [{ month: month.month, categoryId: "onderneming-extra", label: extraLabel, kind: "inkomen" as const, amount: roundMoney(-month.extra) }] : []),
+    ...(month.net < 0 ? [{ month: month.month, categoryId: "inkomsten-onderneming", label: salaryLabel, kind: "inkomen" as const, amount: roundMoney(-month.net) }] : []),
+  ]);
+  return [...kept, ...split].sort((a, b) => a.month.localeCompare(b.month) || b.amount - a.amount);
 }
 
 export async function searchTransactionsFromDatabase(filters: TransactionSearchFilters): Promise<TransactionSearchResult> {
@@ -2660,7 +2715,7 @@ export async function getForecastSourceAccountsFromDatabase() {
 }
 
 export async function getInferredRecurringIncomeCandidatesFromDatabase(): Promise<IncomeForecastSource[]> {
-  const [historyResult, managedResult, ignoredResult] = await Promise.all([
+  const [historyResult, managedResult, ignoredResult, businessSalaryCap] = await Promise.all([
     query<{ id: string; label: string; amount: string; booked_on: string; category_id: string | null }>(
       `select t.id,
               coalesce(nullif(t.counterparty, ''), nullif(t.description, ''), 'Inkomen') as label,
@@ -2681,10 +2736,11 @@ export async function getInferredRecurringIncomeCandidatesFromDatabase(): Promis
     ),
     query<{ label: string }>("select label from recurring_incomes where valid_to is null"),
     query<{ suggestion_key: string }>("select suggestion_key from ignored_suggestions where suggestion_type = 'income_candidate'"),
+    getBusinessSalaryCapFromDatabase(),
   ]);
   const managed = new Set(managedResult.rows.map((row) => normalizedSupplierKey(row.label)));
   const ignored = new Set(ignoredResult.rows.map((row) => row.suggestion_key));
-  return inferRecurringIncomes(historyResult.rows, amsterdamDateString())
+  return inferRecurringIncomes(historyResult.rows, amsterdamDateString(), { businessSalaryCap })
     .filter((candidate) => !managed.has(normalizedSupplierKey(candidate.label)) && !ignored.has(candidate.candidateId));
 }
 
@@ -3875,6 +3931,7 @@ interface DashboardMonthlyRow {
   investments: string;
   withdrawals: string;
   one_off_expenses?: string;
+  one_off_variable_expenses?: string;
   one_off_income?: string;
 }
 
@@ -4135,6 +4192,7 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
       cashNet: 0,
       spendableNet: 0,
       oneOffExpenses: 0,
+      oneOffVariableExpenses: 0,
       oneOffIncome: 0,
       oneOffItems: [],
       paymentDelta: 0,
@@ -4150,6 +4208,7 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
     month.investments += Number(row.investments);
     month.withdrawals += Number(row.withdrawals);
     month.oneOffExpenses += Number(row.one_off_expenses ?? 0);
+    month.oneOffVariableExpenses += Number(row.one_off_variable_expenses ?? 0);
     month.oneOffIncome += Number(row.one_off_income ?? 0);
     month.cashNet = month.income - month.expenses;
     month.spendableNet = getSpendableNet({
@@ -4184,6 +4243,7 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
       investments: roundMoney(row.investments),
       withdrawals: roundMoney(row.withdrawals),
       oneOffExpenses: roundMoney(row.oneOffExpenses),
+      oneOffVariableExpenses: roundMoney(row.oneOffVariableExpenses),
       oneOffIncome: roundMoney(row.oneOffIncome),
       cashNet: roundMoney(row.cashNet),
       spendableNet: roundMoney(row.spendableNet),

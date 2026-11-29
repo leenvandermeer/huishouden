@@ -20,11 +20,12 @@ test("herkent salaris en ondernemingsinkomen als aparte terugkerende bronnen", (
   assert.equal(result.length, 2);
   assert.equal(result[0]?.label, "Onderneming Voorbeeld");
   assert.equal(result[0]?.date, "2026-09-30");
-  assert.equal(result[0]?.amount, 5625);
+  // July (9.250) counts as at most the 5.500 salary cap; the rest is extra withdrawal.
+  assert.equal(result[0]?.amount, 3750);
   assert.equal(result[0]?.frequency, "maandelijks");
   assert.equal(result[0]?.status, "provisional_estimate");
   assert.equal(result[0]?.minimumAmount, 2000);
-  assert.equal(result[0]?.maximumAmount, 9250);
+  assert.equal(result[0]?.maximumAmount, 5500);
   assert.equal(result[1]?.label, "Werkgever Voorbeeld");
   assert.equal(result[1]?.date, "2026-10-24");
   assert.equal(result[1]?.confidence, "medium");

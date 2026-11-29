@@ -792,3 +792,73 @@ html[data-theme="dark"] .auth-screen > section {
     justify-self: start;
   }
 }
+
+/* ---------- year matrix (Inzicht, "Het jaar") ---------- */
+.year-matrix .year-matrix-post {
+  min-width: 10.5rem;
+  background: var(--color-panel-strong);
+}
+
+.year-matrix thead th.year-matrix-summary {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.year-matrix tbody tr:hover .year-matrix-post {
+  background: var(--color-surface);
+}
+
+.year-matrix .year-matrix-block-head:hover {
+  background: transparent;
+}
+
+.year-matrix .year-matrix-block-head th {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.year-matrix .year-matrix-block-head span {
+  display: inline-block;
+}
+
+.year-matrix .year-matrix-total td {
+  border-top: 1px solid var(--color-border-strong);
+}
+
+.year-matrix .year-matrix-block-head + .year-matrix-total td {
+  border-top: 0;
+}
+
+.year-matrix .year-matrix-result td,
+.year-matrix .year-matrix-result:hover .year-matrix-post {
+  border-top: 1px solid var(--color-border-strong);
+  border-bottom: 1px solid var(--color-border-strong);
+  background: var(--color-success-subtle);
+}
+
+.year-matrix .year-matrix-result--negative td,
+.year-matrix .year-matrix-result--negative:hover .year-matrix-post {
+  background: var(--color-warning-subtle);
+}
+
+.year-matrix .year-matrix-result td + td:nth-last-child(-n + 2) {
+  background: color-mix(in srgb, var(--color-success-subtle) 70%, var(--color-surface));
+}
+
+.year-matrix .year-matrix-result--negative td + td:nth-last-child(-n + 2) {
+  background: color-mix(in srgb, var(--color-warning-subtle) 70%, var(--color-surface));
+}
+
+/* ---------- report tables (Rapporten, maandrapport) ---------- */
+.report-table tbody + tbody .report-table-group td {
+  border-top: 1px solid var(--color-border);
+}
+
+.report-table .report-table-total td {
+  border-top: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+}
+
+.year-matrix thead th.year-matrix-post {
+  left: 0;
+  z-index: 3;
+}

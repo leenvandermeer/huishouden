@@ -1,6 +1,7 @@
 import type { Account, Category, FixedExpense, SavingsPot, Transaction, TransactionKind } from "./types";
 import { formatMonthLabel } from "@/lib/format";
 import { isInvestmentCategory, isSavingsDepositCategory, isSavingsTransferCategory, isStructuralIncomeCategory } from "./financial-contract";
+import { applyBusinessIncomeSplit, DEFAULT_BUSINESS_SALARY_CAP } from "./business-income";
 
 export type ReportPeriodType = "month" | "quarter" | "year";
 export const REPORT_REFERENCE_WINDOWS = [3, 6, 12] as const;
@@ -62,33 +63,6 @@ export interface CashflowPeriodRow {
   spendableNet: number;
 }
 
-export interface ActionSignal {
-  id: string;
-  type: "new_counterparty" | "uncategorized" | "fixed_expense_changed" | "large_correction";
-  title: string;
-  detail: string;
-  amount: number;
-  count: number;
-  tone: "info" | "warning" | "success";
-  href: string;
-  actionLabel: string;
-}
-
-export interface ReportExplanation {
-  id: string;
-  title: string;
-  detail: string;
-  amount: number;
-  referenceAmount?: number;
-  tone: "info" | "warning" | "success";
-}
-
-export interface ReportNarrative {
-  title: string;
-  summary: string;
-  bullets: string[];
-}
-
 export interface FixedExpenseHealthSignal {
   id: string;
   type: "missing" | "changed" | "duplicate";
@@ -118,20 +92,6 @@ export function monthlyAmount(expense: FixedExpense) {
 
 export function sumKind(transactions: Transaction[], kind: TransactionKind) {
   return transactions.filter((transaction) => transaction.kind === kind).reduce((sum, transaction) => sum + transaction.amount, 0);
-}
-
-export function spendingByCategory(transactions: Transaction[], categories: Category[]) {
-  const rows = new Map<string, number>();
-  for (const transaction of transactions) {
-    if (transaction.amount >= 0 || transaction.kind === "interne_overboeking") continue;
-    if (transaction.categoryId === "potje-opname" || transaction.categoryId === "ontsparen") continue;
-    if (isSavingsTransfer(transaction) || isInvestmentTransfer(transaction)) continue;
-    if (!transaction.categoryId) continue;
-    rows.set(transaction.categoryId, (rows.get(transaction.categoryId) ?? 0) + Math.abs(transaction.amount));
-  }
-  return Array.from(rows.entries())
-    .map(([categoryId, amount]) => ({ categoryId, label: getCategoryName(categories, categoryId), amount }))
-    .sort((a, b) => b.amount - a.amount);
 }
 
 export function getAvailableMonths(transactions: Transaction[]) {
@@ -235,122 +195,22 @@ export function getCashflowByPeriod(transactions: Transaction[], periodType: Rep
     .sort((a, b) => comparePeriodsDesc(a.period, b.period));
 }
 
-export function getReferenceForecast(transactions: Transaction[], selectedPeriod: string, windowSize = 3, periodType: ReportPeriodType = "month") {
-  const cashflow = getCashflowByPeriod(transactions, periodType);
-  const referenceRows = cashflow.filter((row) => comparePeriodsAsc(row.period, selectedPeriod) < 0).slice(0, windowSize);
-  const selected = cashflow.find((row) => row.period === selectedPeriod) ?? {
-    period: selectedPeriod,
-    month: selectedPeriod,
-    income: 0,
-    expenses: 0,
-    spendableExpenses: 0,
-    fixedExpenses: 0,
-    variableExpenses: 0,
-    reservations: 0,
-    savings: 0,
-    investments: 0,
-    withdrawals: 0,
-    internal: 0,
-    net: 0,
-    spendableNet: 0,
-  };
-
-  const reference = {
-    income: average(referenceRows.map((row) => row.income)),
-    expenses: average(referenceRows.map((row) => row.expenses)),
-    fixedExpenses: average(referenceRows.map((row) => row.fixedExpenses)),
-    variableExpenses: average(referenceRows.map((row) => row.variableExpenses)),
-    reservations: average(referenceRows.map((row) => row.reservations)),
-    savings: average(referenceRows.map((row) => row.savings)),
-    investments: average(referenceRows.map((row) => row.investments)),
-    withdrawals: average(referenceRows.map((row) => row.withdrawals)),
-    net: average(referenceRows.map((row) => row.net)),
-    months: referenceRows.map((row) => row.period),
-  };
-
-  return {
-    selected,
-    reference,
-    forecast: {
-      income: reference.income || selected.income,
-      expenses: reference.expenses || selected.expenses,
-      fixedExpenses: reference.fixedExpenses || selected.fixedExpenses,
-      variableExpenses: reference.variableExpenses || selected.variableExpenses,
-      reservations: reference.reservations || selected.reservations,
-      investments: reference.investments || selected.investments,
-      net: (reference.income || selected.income) - (reference.expenses || selected.expenses),
-    },
-  };
+export interface PrivateExpenseReportOptions {
+  /** Salary cap per calendar month for business income (see business-income.ts). */
+  businessSalaryCap?: number;
 }
 
-export function getPreviousPeriodComparison(transactions: Transaction[], selectedPeriod: string, periodType: ReportPeriodType = "month") {
-  const cashflow = getCashflowByPeriod(transactions, periodType);
-  const selected = cashflow.find((row) => row.period === selectedPeriod) ?? {
-    period: selectedPeriod,
-    month: selectedPeriod,
-    income: 0,
-    expenses: 0,
-    spendableExpenses: 0,
-    fixedExpenses: 0,
-    variableExpenses: 0,
-    reservations: 0,
-    savings: 0,
-    investments: 0,
-    withdrawals: 0,
-    internal: 0,
-    net: 0,
-    spendableNet: 0,
-  };
-  const previous = cashflow
-    .filter((row) => comparePeriodsAsc(row.period, selectedPeriod) < 0)
-    .sort((a, b) => comparePeriodsDesc(a.period, b.period))[0];
-
-  return {
-    selected,
-    previous,
-    delta: previous
-      ? {
-          income: roundMoney(selected.income - previous.income),
-          expenses: roundMoney(selected.expenses - previous.expenses),
-          fixedExpenses: roundMoney(selected.fixedExpenses - previous.fixedExpenses),
-          variableExpenses: roundMoney(selected.variableExpenses - previous.variableExpenses),
-          reservations: roundMoney(selected.reservations - previous.reservations),
-          savings: roundMoney(selected.savings - previous.savings),
-          investments: roundMoney(selected.investments - previous.investments),
-          withdrawals: roundMoney(selected.withdrawals - previous.withdrawals),
-          internal: roundMoney(selected.internal - previous.internal),
-          net: roundMoney(selected.net - previous.net),
-        }
-      : undefined,
-  };
-}
-
-export function getCategoryComparison(transactions: Transaction[], categories: Category[], selectedPeriod: string, windowSize = 3, periodType: ReportPeriodType = "month") {
-  const referencePeriods = getCashflowByPeriod(transactions, periodType)
-    .filter((row) => comparePeriodsAsc(row.period, selectedPeriod) < 0)
-    .slice(0, windowSize)
-    .map((row) => row.period);
-  const rows = new Map<string, { categoryId: string; label: string; current: number; reference: number }>();
-
-  for (const transaction of transactions) {
-    if (transaction.amount >= 0 || transaction.kind === "interne_overboeking") continue;
-    if (transaction.categoryId === "potje-opname" || transaction.categoryId === "ontsparen") continue;
-    if (isSavingsTransfer(transaction) || isInvestmentTransfer(transaction)) continue;
-    if (!transaction.categoryId) continue;
-    const period = getReportPeriodKey(transaction.date, periodType);
-    const existing = rows.get(transaction.categoryId) ?? { categoryId: transaction.categoryId, label: getCategoryName(categories, transaction.categoryId), current: 0, reference: 0 };
-    if (period === selectedPeriod) existing.current += Math.abs(transaction.amount);
-    if (referencePeriods.includes(period)) existing.reference += Math.abs(transaction.amount) / Math.max(referencePeriods.length, 1);
-    rows.set(transaction.categoryId, existing);
-  }
-
-  return Array.from(rows.values())
-    .map((row) => ({ ...row, delta: row.current - row.reference }))
-    .filter((row) => row.current > 0 || row.reference > 0)
-    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
-}
-
-export function getPrivateExpenseReport(transactions: Transaction[], categories: Category[], selectedPeriod: string, windowSize = 3, periodType: ReportPeriodType = "month") {
+export function getPrivateExpenseReport(
+  inputTransactions: Transaction[],
+  categories: Category[],
+  selectedPeriod: string,
+  windowSize = 3,
+  periodType: ReportPeriodType = "month",
+  options: PrivateExpenseReportOptions = {},
+) {
+  // Business income is split per month into "Onderneming" (salary) and "Onderneming extra";
+  // quarters and years are the sum of their months.
+  const transactions = applyBusinessIncomeSplit(inputTransactions, options.businessSalaryCap ?? DEFAULT_BUSINESS_SALARY_CAP);
   const referencePeriods = getCashflowByPeriod(transactions, periodType)
     .filter((row) => comparePeriodsAsc(row.period, selectedPeriod) < 0)
     .slice(0, windowSize)
@@ -499,69 +359,85 @@ export function getPrivateExpenseReport(transactions: Transaction[], categories:
   };
 }
 
-export function getReportExplanations(
-  transactions: Transaction[],
-  categories: Category[],
-  selectedPeriod: string,
-  periodType: ReportPeriodType = "month",
-  windowSize: ReportReferenceWindow = 3,
-) {
-  const explanations: ReportExplanation[] = [];
-  const forecast = getReferenceForecast(transactions, selectedPeriod, windowSize, periodType);
-  const privateReport = getPrivateExpenseReport(transactions, categories, selectedPeriod, windowSize, periodType);
-  const categoryComparison = getCategoryComparison(transactions, categories, selectedPeriod, windowSize, periodType);
-  const referenceSpendableNet = privateReport.totals.referenceCashNet + privateReport.totals.referenceWithdrawals - privateReport.totals.referenceInvestments;
-  const spendableDelta = roundMoney(privateReport.totals.spendableNet - referenceSpendableNet);
-
-  if (Math.abs(spendableDelta) >= 100) {
-    explanations.push({
-      id: "spendable-net",
-      title: spendableDelta >= 0 ? "Meer ruimte dan normaal" : "Minder ruimte dan normaal",
-      detail: `Vergeleken met het gemiddelde van de vorige ${forecast.reference.months.length} ${periodType === "month" ? "maanden" : "periodes"}.`,
-      amount: spendableDelta,
-      referenceAmount: roundMoney(referenceSpendableNet),
-      tone: spendableDelta >= 0 ? "success" : "warning",
-    });
-  }
-
-  for (const row of categoryComparison.filter((row) => Math.abs(row.delta) >= 75).slice(0, 4)) {
-    explanations.push({
-      id: `category:${row.categoryId}`,
-      title: row.delta >= 0 ? `${row.label} hoger` : `${row.label} lager`,
-      detail: `Vergeleken met het gemiddelde van de vorige ${forecast.reference.months.length} periodes.`,
-      amount: roundMoney(row.delta),
-      referenceAmount: roundMoney(row.reference),
-      tone: row.delta >= 0 ? "warning" : "success",
-    });
-  }
-
-  return explanations
-    .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))
-    .slice(0, 6);
+export interface PeriodCategoryRow {
+  categoryId?: string;
+  label: string;
+  amount: number;
+  /** Share of the section total, 0–1. */
+  share: number;
+  count: number;
 }
 
-export function getReportNarrative(
-  transactions: Transaction[],
+export interface PeriodCategoryGroup {
+  label: string;
+  amount: number;
+  share: number;
+  categories: PeriodCategoryRow[];
+}
+
+/**
+ * Maandrapport (lean): where the money went in one period. Expenses per category grouped by
+ * main group (category parent), income per category with the business split, and four key
+ * figures. Same scope as getPrivateExpenseReport: expenses total = spendableExpenses,
+ * income total = income + other incoming, result = spendableNet.
+ */
+export function getPeriodCategoryReport(
+  inputTransactions: Transaction[],
   categories: Category[],
   selectedPeriod: string,
   periodType: ReportPeriodType = "month",
-  windowSize: ReportReferenceWindow = 3,
-): ReportNarrative {
-  const report = getPrivateExpenseReport(transactions, categories, selectedPeriod, windowSize, periodType);
-  const explanations = getReportExplanations(transactions, categories, selectedPeriod, periodType, windowSize);
-  const topExplanations = explanations.slice(0, 3);
-  const periodLabel = getReportPeriodLabel(selectedPeriod, periodType);
-  const resultText = report.totals.spendableNet >= 0
-    ? `${periodLabel} hield ${formatNarrativeAmount(report.totals.spendableNet)} over na inkomsten, gewone uitgaven, sparen en beleggen.`
-    : `${periodLabel} vroeg ${formatNarrativeAmount(Math.abs(report.totals.spendableNet))} extra ruimte na inkomsten, gewone uitgaven, sparen en beleggen.`;
-  const reasonText = topExplanations.length
-    ? ` Belangrijkste verklaring: ${topExplanations.map((item) => `${item.title.toLowerCase()} (${formatNarrativeSignedAmount(item.amount)})`).join(", ")}.`
-    : " Er zijn geen grote afwijkingen boven de signaleringsgrens.";
-
+  options: PrivateExpenseReportOptions = {},
+) {
+  const report = getPrivateExpenseReport(inputTransactions, categories, selectedPeriod, 3, periodType, options);
+  const transactions = applyBusinessIncomeSplit(inputTransactions, options.businessSalaryCap ?? DEFAULT_BUSINESS_SALARY_CAP)
+    .filter((transaction) => transaction.kind !== "interne_overboeking" && getReportPeriodKey(transaction.date, periodType) === selectedPeriod);
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
+  const isExpense = (transaction: Transaction) => transaction.amount < 0
+    && (transaction.kind === "vaste_last" || transaction.kind === "variabele_uitgave" || (transaction.kind === "reservering" && !isSavingsTransfer(transaction) && !isInvestmentTransfer(transaction)));
+  const isIncome = (transaction: Transaction) => transaction.amount > 0 && !isSavingsTransfer(transaction) && !isInvestmentTransfer(transaction);
+  const byCategory = (rows: Transaction[], amount: (transaction: Transaction) => number) => {
+    const totals = new Map<string, PeriodCategoryRow>();
+    for (const transaction of rows) {
+      const key = transaction.categoryId ?? "geen";
+      const row = totals.get(key) ?? { categoryId: transaction.categoryId, label: getCategoryName(categories, transaction.categoryId), amount: 0, share: 0, count: 0 };
+      row.amount += amount(transaction);
+      row.count += 1;
+      totals.set(key, row);
+    }
+    const total = Array.from(totals.values()).reduce((sum, row) => sum + row.amount, 0);
+    return Array.from(totals.values())
+      .map((row) => ({ ...row, amount: roundMoney(row.amount), share: total > 0 ? row.amount / total : 0 }))
+      .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label));
+  };
+  const expenseRows = byCategory(transactions.filter(isExpense), (transaction) => Math.abs(transaction.amount));
+  const groups = new Map<string, PeriodCategoryGroup>();
+  for (const row of expenseRows) {
+    const category = row.categoryId ? categoryById.get(row.categoryId) : undefined;
+    const label = category?.parent ?? category?.name ?? row.label;
+    const group = groups.get(label) ?? { label, amount: 0, share: 0, categories: [] };
+    group.amount += row.amount;
+    group.share += row.share;
+    group.categories.push(row);
+    groups.set(label, group);
+  }
+  const incomeRows = byCategory(transactions.filter(isIncome), (transaction) => transaction.amount);
+  const incomeTotal = roundMoney(incomeRows.reduce((sum, row) => sum + row.amount, 0));
+  const expenseTotal = roundMoney(expenseRows.reduce((sum, row) => sum + row.amount, 0));
   return {
-    title: `Uitleg in gewone taal`,
-    summary: `${resultText}${reasonText}`,
-    bullets: topExplanations.map((item) => `${item.title}: ${item.detail}`),
+    period: selectedPeriod,
+    totals: {
+      income: incomeTotal,
+      expenses: expenseTotal,
+      net: roundMoney(report.totals.spendableNet),
+      saved: roundMoney(report.totals.savings - report.totals.withdrawals),
+      investments: report.totals.investments,
+    },
+    expenseGroups: Array.from(groups.values())
+      .map((group) => ({ ...group, amount: roundMoney(group.amount) }))
+      .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label)),
+    expenseTotal,
+    incomeRows,
+    incomeTotal,
   };
 }
 
@@ -651,162 +527,6 @@ function normalizeReportLabel(value: string) {
 
 function roundMoney(value: number) {
   return Math.round(value * 100) / 100;
-}
-
-export function getPriceIncreaseSignals(transactions: Transaction[], selectedMonth: string) {
-  const monthlyRows = new Map<string, { supplier: string; categoryId: string; month: string; amount: number; latestDate: string }>();
-
-  for (const transaction of transactions) {
-    if (transaction.amount >= 0 || transaction.kind === "interne_overboeking") continue;
-    if (transaction.categoryId === "potje-opname" || transaction.categoryId === "ontsparen") continue;
-    if (!transaction.categoryId) continue;
-    const supplier = transaction.counterparty.trim() || "Onbekend";
-    const month = transaction.date.slice(0, 7);
-    const key = `${supplier}|${transaction.categoryId}|${month}`;
-    const existing = monthlyRows.get(key) ?? { supplier, categoryId: transaction.categoryId, month, amount: 0, latestDate: transaction.date };
-    existing.amount += Math.abs(transaction.amount);
-    if (transaction.date > existing.latestDate) existing.latestDate = transaction.date;
-    monthlyRows.set(key, existing);
-  }
-
-  const rows = new Map<string, { supplier: string; categoryId: string; current: number; previousMonthlyAmounts: number[]; latestDate: string }>();
-  for (const row of monthlyRows.values()) {
-    const key = `${row.supplier}|${row.categoryId}`;
-    const existing = rows.get(key) ?? { supplier: row.supplier, categoryId: row.categoryId, current: 0, previousMonthlyAmounts: [], latestDate: row.latestDate };
-    if (row.month === selectedMonth) {
-      existing.current = row.amount;
-      existing.latestDate = row.latestDate;
-    } else if (row.month < selectedMonth) {
-      existing.previousMonthlyAmounts.push(row.amount);
-    }
-    rows.set(key, existing);
-  }
-
-  return Array.from(rows.values())
-    .map((row) => {
-      const previous = average(row.previousMonthlyAmounts.slice(0, 6));
-      const delta = row.current - previous;
-      const percent = previous > 0 ? delta / previous : 0;
-      return { ...row, previous, delta, percent };
-    })
-    .filter((row) => row.current > 0 && row.previous > 0 && row.delta >= 5 && row.percent >= 0.1)
-    .sort((a, b) => b.delta - a.delta)
-    .slice(0, 12);
-}
-
-export function getActionSignals(transactions: Transaction[], categories: Category[], selectedPeriod: string, periodType: ReportPeriodType = "month") {
-  const signals: ActionSignal[] = [];
-  const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
-  const categoryKinds = new Map(categories.map((category) => [category.id, category.kind]));
-  const currentTransactions = transactions.filter((transaction) => getReportPeriodKey(transaction.date, periodType) === selectedPeriod && transaction.kind !== "interne_overboeking");
-  const previousTransactions = transactions.filter((transaction) => comparePeriodsAsc(getReportPeriodKey(transaction.date, periodType), selectedPeriod) < 0 && transaction.kind !== "interne_overboeking");
-  const knownCounterparties = new Set(previousTransactions.map((transaction) => normalizeReportLabel(transaction.counterparty).toLowerCase()).filter(Boolean));
-
-  for (const signal of buildNewCounterpartySignals(currentTransactions, knownCounterparties)) signals.push(signal);
-  for (const signal of buildUncategorizedSignals(currentTransactions)) signals.push(signal);
-  for (const signal of buildFixedExpenseChangeSignals(transactions, selectedPeriod, periodType, categoryKinds)) signals.push(signal);
-  for (const signal of buildLargeCorrectionSignals(currentTransactions, categoryNames)) signals.push(signal);
-
-  return signals
-    .sort((a, b) => signalPriority(a.type) - signalPriority(b.type) || b.amount - a.amount)
-    .slice(0, 16)
-    .map((signal) => ({ ...signal, ...signalDestination(signal.type, selectedPeriod, periodType) }));
-}
-
-function buildNewCounterpartySignals(transactions: Transaction[], knownCounterparties: Set<string>) {
-  const rows = new Map<string, { label: string; amount: number; count: number }>();
-  for (const transaction of transactions) {
-    if (transaction.categoryId === "potje-opname" || transaction.categoryId === "ontsparen") continue;
-    const label = normalizeReportLabel(transaction.counterparty);
-    if (!label || knownCounterparties.has(label.toLowerCase())) continue;
-    const existing = rows.get(label) ?? { label, amount: 0, count: 0 };
-    existing.amount += Math.abs(transaction.amount);
-    existing.count += 1;
-    rows.set(label, existing);
-  }
-
-  return Array.from(rows.values())
-    .filter((row) => row.amount >= 25)
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 5)
-    .map((row): ActionSignal => ({
-      id: `new-counterparty:${row.label}`,
-      type: "new_counterparty",
-      title: "Nieuwe tegenpartij",
-      detail: `${row.label} kwam niet voor in eerdere periodes.`,
-      amount: roundMoney(row.amount),
-      count: row.count,
-      tone: "info",
-      href: "",
-      actionLabel: "",
-    }));
-}
-
-function buildUncategorizedSignals(transactions: Transaction[]) {
-  const uncategorized = transactions.filter((transaction) => !transaction.categoryId);
-  if (!uncategorized.length) return [];
-  return [{
-    id: "uncategorized:geen",
-    type: "uncategorized",
-    title: "Categorie nog kiezen",
-    detail: `${uncategorized.length} transacties hebben nog geen categorie.`,
-    amount: roundMoney(uncategorized.reduce((sum, transaction) => sum + Math.abs(transaction.amount), 0)),
-    count: uncategorized.length,
-    tone: "warning",
-    href: "",
-    actionLabel: "",
-  } satisfies ActionSignal];
-}
-
-function buildFixedExpenseChangeSignals(transactions: Transaction[], selectedPeriod: string, periodType: ReportPeriodType, categoryKinds: Map<string, TransactionKind>) {
-  if (periodType !== "month") return [];
-  return getPriceIncreaseSignals(transactions, selectedPeriod)
-    .filter((signal) => categoryKinds.get(signal.categoryId) === "vaste_last")
-    .slice(0, 3)
-    .map((signal): ActionSignal => ({
-      id: `fixed-changed:${signal.supplier}:${signal.categoryId}`,
-      type: "fixed_expense_changed",
-      title: "Vaste last hoger",
-      detail: `${signal.supplier} is hoger dan het recente gemiddelde.`,
-      amount: roundMoney(signal.delta),
-      count: 1,
-      tone: "warning",
-      href: "",
-      actionLabel: "",
-    }));
-}
-
-function buildLargeCorrectionSignals(transactions: Transaction[], categoryNames: Map<string, string>) {
-  return transactions
-    .filter((transaction) => transaction.amount > 0 && transaction.kind !== "inkomen" && !isSavingsTransfer(transaction))
-    .filter((transaction) => transaction.amount >= 250)
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 4)
-    .map((transaction): ActionSignal => ({
-      id: `large-correction:${transaction.id}`,
-      type: "large_correction",
-      title: "Grote bijschrijving",
-      detail: `${normalizeReportLabel(transaction.counterparty) || categoryNames.get(transaction.categoryId ?? "") || "Onbekend"} staat als correctie/bijschrijving in deze periode.`,
-      amount: roundMoney(transaction.amount),
-      count: 1,
-      tone: "info",
-      href: "",
-      actionLabel: "",
-    }));
-}
-
-function signalPriority(type: ActionSignal["type"]) {
-  if (type === "uncategorized") return 1;
-  if (type === "fixed_expense_changed") return 4;
-  if (type === "large_correction") return 5;
-  return 4;
-}
-
-function signalDestination(type: ActionSignal["type"], selectedPeriod: string, periodType: ReportPeriodType) {
-  const month = periodType === "month" ? `&month=${encodeURIComponent(selectedPeriod)}` : "";
-  if (type === "uncategorized") return { href: `/transacties?mode=review${month}`, actionLabel: "Categorie kiezen" };
-  if (type === "fixed_expense_changed") return { href: "/vaste-lasten", actionLabel: "Vaste last bekijken" };
-  return { href: `/transacties?kind=alle${month}`, actionLabel: "Transacties bekijken" };
 }
 
 export function getFixedExpenseHealthSignals(transactions: Transaction[], fixedExpenses: FixedExpense[], selectedMonth?: string) {
@@ -908,20 +628,6 @@ function signalSortValue(type: FixedExpenseHealthSignal["type"]) {
   if (type === "changed") return 1;
   if (type === "missing") return 2;
   return 3;
-}
-
-function formatNarrativeAmount(value: number) {
-  return `EUR ${roundMoney(value).toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-function formatNarrativeSignedAmount(value: number) {
-  const prefix = value >= 0 ? "+" : "-";
-  return `${prefix}${formatNarrativeAmount(Math.abs(value))}`;
-}
-
-function average(values: number[]) {
-  if (!values.length) return 0;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
 function comparePeriodsAsc(a: string, b: string) {

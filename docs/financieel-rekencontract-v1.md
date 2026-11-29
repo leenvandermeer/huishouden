@@ -201,7 +201,9 @@ verwacht voor periode = Σ per categorie: verwacht dagtempo × dagen van peildat
 ```
 
 - Alleen afgeronde kalendermaanden vóór de maand van de peildatum tellen mee, maximaal de zes vorige maanden. Uitgaven in de lopende maand veranderen de verwachting niet.
-- De eerste waargenomen maand van elke actieve rekening wordt als mogelijk onvolledig behandeld. Alleen maanden na de meest recente van die eerste maanden zijn bruikbaar. Dit is een conservatieve datadekkingsregel, geen bewijs van volledige imports.
+- De eerste waargenomen maand van een rekening wordt als mogelijk onvolledig behandeld. De dekking (welke maanden bruikbaar zijn) wordt alleen bepaald door eigen, actieve betaalrekeningen (type betaalrekening, `own_account`, niet gearchiveerd, niet `excluded_from_import`) die na hun eerste maand al minstens één volledige maand historie hebben. Alleen maanden na de meest recente eerste maand van díe rekeningen zijn bruikbaar (`resolveSpendingCoverage`). Dit is een conservatieve datadekkingsregel, geen bewijs van volledige imports.
+- Een rekening zonder volledige maand (bijvoorbeeld een nieuwe rekening met alleen transacties van deze maand) verschuift de dekking niet; haar transacties tellen wel mee in de maandtotalen van de gedekte maanden. Spaar- en beleggingsrekeningen bepalen de dekking nooit. (Tot en met 3.1.0 telde de laatste eerste maand over alle rekeningen; een nieuwe rekening zette het tempo dan op 0 zonder buffer.)
+- Is er geen enkele gedekte betaalrekening, dan geldt het korte-historiegedrag: de (onvolledige) maanden van de betaalrekeningen tellen, of, zonder eerdere maand, de uitgaven van deze maand tot nu per verstreken dag; altijd met de extra onzekerheidsbuffer. Het tempo valt dan niet stil naar 0.
 - Maanden zonder uitgaven binnen deze periode tellen als nul. Interne overboekingen en gekoppelde interne transacties tellen niet mee.
 - Uitgaven zonder categorie tellen niet mee in het historische tempo.
 - De periode loopt door tot de horizon, ook over de maandgrens; de inkomensdag zelf telt niet mee.
@@ -223,6 +225,24 @@ verwacht voor periode = Σ per categorie: verwacht dagtempo × dagen van peildat
 | Interne overboeking | soort `interne_overboeking` | Geen inkomen of uitgave op huishoudniveau | Nee |
 
 Bij maandelijkse, kwartaal- en jaarbronnen worden betalingen van dezelfde bron binnen één kalendermaand opgeteld. Bij een herkend vierwekelijks ritme worden bedragen per betaaldag opgeteld, zodat twee betalingen in dezelfde maand niet samen één termijn worden. De bedragsschatting is de mediaan van maximaal zes recente betalingsperioden. Toekomstige waarnemingen tellen niet mee op een eerdere peildatum. Bronnen blijven onderling gescheiden. Daardoor worden salaris en ondernemingsinkomen niet tot één gemiddeld salaris vermengd.
+
+## Onderneming-uitkering
+
+De eigenaar keert zichzelf uit vanuit zijn onderneming, meestal als één bedrag per maand (bijvoorbeeld € 7.000 = € 5.500 salaris + € 1.500 extra). Een bedraggrens per transactie werkt daarvoor niet; de verdeling gebeurt per kalendermaand (`splitBusinessIncomeByMonth` in `src/modules/finance/business-income.ts`):
+
+```text
+netto      = Σ inkomsten-onderneming in de maand (inclusief negatieve terugstortingen)
+salaris    = min(max(netto, 0), plafond)
+extraBoven = max(0, netto − plafond)
+extra      = extraBoven + Σ onderneming-extra in de maand
+```
+
+- Het plafond is de instelling **Salaris uit onderneming per maand (max.)** op Instellingen (`app_settings.business_salary_cap`, migratie 050), standaard € 5.500.
+- Transacties die expliciet in `onderneming-extra` staan, tellen altijd als extra en niet mee voor het plafond.
+- Een negatief netto geeft salaris 0 en extra 0; het tekort blijft als één negatieve ondernemingsboeking zichtbaar, zodat totalen niet veranderen.
+- Rapportages (categorie-/inkomstenweergave), de rapport-CSV en Inzicht (categoriereeks en jaartabel) tonen per maand "Onderneming" (salaris) en "Onderneming extra" (extra). Kwartaal en jaar zijn de som van de maanden. Totalen blijven gelijk; alleen de verdeling over de twee regels verandert. Terugstortingen worden met de uitkering van die maand verrekend.
+- Prognose: bij een afgeleide inkomensbron (`inferRecurringIncomes`) telt het ondernemingsdeel per voorkomen (maand) voor maximaal het plafond. Handmatig geplande inkomsten blijven zoals ze zijn ingevoerd. `onderneming-extra` is nooit structureel inkomen.
+- Categorisatie: bijschrijvingen van de onderneming gaan via de gewone regels naar `inkomsten-onderneming`; er worden geen regels met bedraggrens voor geseed.
 
 ## Voorbeelden (2.0.0)
 

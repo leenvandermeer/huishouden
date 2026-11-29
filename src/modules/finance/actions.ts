@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { parseRuleAmount } from "./rule-amount-range";
+import { DEFAULT_BUSINESS_SALARY_CAP } from "./business-income";
 import { redirect } from "next/navigation";
 import { requireMutableUser } from "@/modules/auth/service";
 import type { AccountType, Frequency } from "@/modules/finance/types";
@@ -20,6 +21,7 @@ import {
   ignoreRecurringIncomeCandidate,
   mergeAccountRecords,
   resolveCounterAccountKeyFromDatabase,
+  saveBusinessSalaryCap,
   saveCategorizationRule,
   saveCategoryRecord,
   savePlannedCashEvent,
@@ -33,7 +35,6 @@ import {
   upsertFixedExpense,
   upsertRecurringIncome,
   upsertMonthClosure,
-  upsertReportSignalStatus,
   updateTransactionCategory,
   setTransactionOneOffOverride,
   writeAuditLog,
@@ -41,7 +42,6 @@ import {
   type TransactionSearchFilters,
 } from "./repository";
 import type { CategorizationRuleScope, Category } from "./types";
-import { isReportPeriodType, isValidReportPeriod } from "./reporting";
 
 export async function changeTransactionCategory(formData: FormData) {
   const user = await requireMutableUser();
@@ -122,23 +122,6 @@ export async function saveMonthClosure(formData: FormData) {
   revalidatePath("/dashboard");
   revalidatePath("/rapportages");
   redirect(`/rapportages?periodType=${periodType}&period=${month}&view=${view}`);
-}
-
-export async function setReportSignalStatus(formData: FormData) {
-  const user = await requireMutableUser();
-  const signalId = String(formData.get("signalId") ?? "").trim();
-  const period = String(formData.get("period") ?? "").trim();
-  const periodTypeValue = String(formData.get("periodType") ?? "month");
-  const statusValue = String(formData.get("status") ?? "open");
-  const referencePeriods = ["3", "6", "12"].includes(String(formData.get("referencePeriods"))) ? String(formData.get("referencePeriods")) : "3";
-  const periodType = isReportPeriodType(periodTypeValue) ? periodTypeValue : "month";
-  const status = statusValue === "resolved" || statusValue === "dismissed" ? statusValue : "open";
-  if (!signalId || signalId.length > 500 || !isValidReportPeriod(period, periodType)) return;
-
-  await upsertReportSignalStatus({ signalId, period, periodType, status, userId: user.id });
-  await writeAuditLog({ actorUserId: user.id, eventType: "report_signal.status_changed", entityType: "report_signal", entityId: signalId, details: { period, periodType, status } });
-  revalidatePath("/rapportages");
-  redirect(`/rapportages?periodType=${periodType}&period=${encodeURIComponent(period)}&view=acties&referencePeriods=${referencePeriods}`);
 }
 
 export async function rollbackImport(formData: FormData) {
@@ -223,6 +206,18 @@ export async function saveRecurringIncome(formData: FormData) {
   });
   revalidatePath("/dashboard");
   revalidatePath("/vaste-lasten");
+}
+
+/** Instelling "Salaris uit onderneming per maand (max.)"; leeg zet de standaard terug. */
+export async function saveBusinessSalaryCapSetting(formData: FormData) {
+  const user = await requireMutableUser();
+  const raw = String(formData.get("businessSalaryCap") ?? "").trim();
+  const cap = raw ? parseAmount(raw) : DEFAULT_BUSINESS_SALARY_CAP;
+  if (!Number.isFinite(cap) || cap < 0) return;
+
+  await saveBusinessSalaryCap({ cap, userId: user.id });
+  await writeAuditLog({ actorUserId: user.id, eventType: "settings.business_salary_cap_changed", entityType: "app_setting", entityId: "business_salary_cap", details: { cap } });
+  for (const path of ["/instellingen", "/rapportages", "/inzicht", "/dashboard", "/planning", "/vaste-lasten"]) revalidatePath(path);
 }
 
 export async function deleteRecurringIncome(formData: FormData) {

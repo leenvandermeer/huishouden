@@ -211,46 +211,30 @@ try {
   if (!(await charts.first().getAttribute("aria-label"))) throw new Error("Grafieken missen een toegankelijke beschrijving");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapporten.png`, fullPage: true, caret: "initial" });
 
-  await macbook.page.goto(`${baseUrl}/rapportages?periodType=month&view=begroting&referencePeriods=6`, { waitUntil: "domcontentloaded" });
-  const referenceSelect = macbook.page.getByLabel("Vergelijk met", { exact: true });
-  if (await referenceSelect.inputValue() !== "6") throw new Error("Rapportage bewaart de gekozen zes referentieperiodes niet");
-  await macbook.page.getByText(/Gem\. [1-6] periodes/).first().waitFor();
-  const reportExport = await macbook.context.request.get(`${baseUrl}/api/export/report?periodType=month&referencePeriods=6`);
-  const reportCsv = await reportExport.text();
-  if (reportExport.status() !== 200 || !reportCsv.includes('"Referentieperiodes"') || !reportCsv.includes('"Gemiddelde vorige 6 periodes"')) throw new Error("Rapport-CSV gebruikt de gekozen referentieperiode niet");
+  // Lean report: key figures, expenses and income per category with totals; old view parameters fall back to it.
+  await macbook.page.goto(`${baseUrl}/rapportages?periodType=month&view=acties&referencePeriods=6`, { waitUntil: "domcontentloaded" });
+  await macbook.page.getByRole("heading", { level: 2, name: "Uitgaven per categorie" }).waitFor();
+  await macbook.page.getByRole("heading", { level: 2, name: "Inkomsten per categorie" }).waitFor();
+  await macbook.page.getByText("Totaal uitgaven", { exact: true }).waitFor();
+  await macbook.page.getByText("Totaal inkomsten", { exact: true }).waitFor();
+  if (await macbook.page.getByText("Wat valt op?", { exact: true }).count()) throw new Error("Rapportage toont nog analyseblokken");
+  if (await macbook.page.locator('[data-testid="financial-chart"]').count()) throw new Error("Rapportage toont nog grafieken");
+  const reportExport = await macbook.context.request.get(`${baseUrl}/api/export/report?periodType=month`);
+  if (reportExport.status() !== 200 || !(await reportExport.text()).includes('"Huishouden maandrapport"')) throw new Error("Maandrapport is niet exporteerbaar");
   const reportOverflow = await macbook.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   if (reportOverflow) throw new Error("Rapportages heeft horizontale overflow op MacBook");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapportages.png`, fullPage: true, caret: "initial" });
 
-  await macbook.page.goto(`${baseUrl}/rapportages?periodType=quarter&view=maanden&referencePeriods=3`, { waitUntil: "domcontentloaded" });
-  if (await macbook.page.getByLabel("Periode", { exact: true }).inputValue() !== "quarter") throw new Error("Kwartaalrapport bewaart het gekozen periodetype niet");
-  const quarterHeading = (await macbook.page.locator("h1").textContent())?.trim() ?? "";
-  if (!quarterHeading.startsWith("Kwartaaloverzicht 20")) throw new Error(`Kwartaalrapport heeft een onjuiste kop: ${quarterHeading}`);
-  await macbook.page.getByText("Vergelijk kwartalen", { exact: true }).waitFor();
-  if (await macbook.page.getByRole("columnheader", { name: "Kwartaal", exact: true }).count() === 0) throw new Error("Kwartaalrapport gebruikt nog geen kwartaal als tabelperiode");
-  const quarterExport = await macbook.context.request.get(`${baseUrl}/api/export/report?periodType=quarter&referencePeriods=3`);
-  if (quarterExport.status() !== 200 || !(await quarterExport.text()).includes('"Huishouden kwartaalrapport"')) throw new Error("Kwartaalrapport is niet exporteerbaar");
-  const quarterOverflow = await macbook.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  if (quarterOverflow) throw new Error("Kwartaalrapport heeft horizontale overflow op MacBook");
-  await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapportages-kwartaal.png`, fullPage: true, caret: "initial" });
-
-  await macbook.page.goto(`${baseUrl}/rapportages?periodType=year&view=maanden&referencePeriods=3`, { waitUntil: "domcontentloaded" });
-  if (await macbook.page.getByLabel("Periode", { exact: true }).inputValue() !== "year") throw new Error("Jaarrapport bewaart het gekozen periodetype niet");
-  const yearHeading = (await macbook.page.locator("h1").textContent())?.trim() ?? "";
-  if (!yearHeading.startsWith("Jaaroverzicht 20")) throw new Error(`Jaarrapport heeft een onjuiste kop: ${yearHeading}`);
-  await macbook.page.getByText("Vergelijk jaren", { exact: true }).waitFor();
-  if (await macbook.page.getByRole("columnheader", { name: "Jaar", exact: true }).count() === 0) throw new Error("Jaarrapport gebruikt nog geen jaar als tabelperiode");
-  const yearExport = await macbook.context.request.get(`${baseUrl}/api/export/report?periodType=year&referencePeriods=3`);
-  if (yearExport.status() !== 200 || !(await yearExport.text()).includes('"Huishouden jaarrapport"')) throw new Error("Jaarrapport is niet exporteerbaar");
-  const yearOverflow = await macbook.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  if (yearOverflow) throw new Error("Jaarrapport heeft horizontale overflow op MacBook");
-  await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapportages-jaar.png`, fullPage: true, caret: "initial" });
-
-  await macbook.page.goto(`${baseUrl}/rapportages?periodType=month&view=acties&referencePeriods=6`, { waitUntil: "domcontentloaded" });
-  await macbook.page.getByRole("heading", { level: 2, name: "Wat verdient aandacht?" }).waitFor();
-  const reportActionsOverflow = await macbook.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  if (reportActionsOverflow) throw new Error("Rapportageacties heeft horizontale overflow op MacBook");
-  await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapportageacties.png`, fullPage: true, caret: "initial" });
+  for (const [periodType, label, heading, exportName] of [["quarter", "quarter", "Kwartaalrapport 20", "kwartaalrapport"], ["year", "year", "Jaarrapport 20", "jaarrapport"]]) {
+    await macbook.page.goto(`${baseUrl}/rapportages?periodType=${periodType}&view=maanden&referencePeriods=3`, { waitUntil: "domcontentloaded" });
+    if (await macbook.page.getByLabel("Periode", { exact: true }).inputValue() !== label) throw new Error(`${heading}: periodetype niet bewaard`);
+    const pageHeading = (await macbook.page.locator("h1").textContent())?.trim() ?? "";
+    if (!pageHeading.startsWith(heading)) throw new Error(`Rapport heeft een onjuiste kop: ${pageHeading}`);
+    const periodExport = await macbook.context.request.get(`${baseUrl}/api/export/report?periodType=${periodType}`);
+    if (periodExport.status() !== 200 || !(await periodExport.text()).includes(`"Huishouden ${exportName}"`)) throw new Error(`${heading} is niet exporteerbaar`);
+    if (await macbook.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) throw new Error(`${heading} heeft horizontale overflow op MacBook`);
+    await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapportages-${periodType}.png`, fullPage: true, caret: "initial" });
+  }
   await macbook.context.close();
 
   const mobile = await authenticatedPage({ width: 390, height: 844 });
@@ -317,21 +301,16 @@ try {
     document.documentElement.style.colorScheme = "light";
   });
   await mobile.page.locator('html[data-theme="light"]').waitFor();
-  await mobile.page.goto(`${baseUrl}/rapportages?periodType=month&view=begroting&referencePeriods=6`, { waitUntil: "domcontentloaded" });
-  if (await mobile.page.getByLabel("Vergelijk met", { exact: true }).inputValue() !== "6") throw new Error("Mobiele rapportage bewaart de referentieperiode niet");
+  await mobile.page.goto(`${baseUrl}/rapportages?periodType=month`, { waitUntil: "domcontentloaded" });
+  await mobile.page.getByText("Totaal uitgaven", { exact: true }).waitFor();
   const reportMobileOverflow = await mobile.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   if (reportMobileOverflow) throw new Error("Rapportages heeft horizontale overflow op mobiel");
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-rapportages.png`, fullPage: true, caret: "initial" });
   await mobile.page.goto(`${baseUrl}/rapportages?periodType=quarter&view=maanden&referencePeriods=3`, { waitUntil: "domcontentloaded" });
-  await mobile.page.getByText("Vergelijk kwartalen", { exact: true }).waitFor();
+  await mobile.page.getByText("Totaal inkomsten", { exact: true }).waitFor();
   const quarterMobileOverflow = await mobile.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   if (quarterMobileOverflow) throw new Error("Kwartaalrapport heeft horizontale overflow op mobiel");
   await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-rapportages-kwartaal.png`, fullPage: true, caret: "initial" });
-  await mobile.page.goto(`${baseUrl}/rapportages?periodType=month&view=acties&referencePeriods=6`, { waitUntil: "domcontentloaded" });
-  await mobile.page.getByRole("heading", { level: 2, name: "Wat verdient aandacht?" }).waitFor();
-  const reportActionsMobileOverflow = await mobile.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  if (reportActionsMobileOverflow) throw new Error("Rapportageacties heeft horizontale overflow op mobiel");
-  await mobile.page.screenshot({ path: `${outputDir}/huishouden-ux-mobile-rapportageacties.png`, fullPage: true, caret: "initial" });
   await mobile.page.goto(`${baseUrl}/transacties`, { waitUntil: "domcontentloaded" });
   await mobile.page.locator("article").first().waitFor();
   if (await mobile.page.locator("table.data-table-modern").isVisible()) throw new Error("Desktoptabel is zichtbaar op mobiel");

@@ -1,5 +1,5 @@
 import type { FinanceDataset } from "./bank-import";
-import { getFinanceDatasetFromDatabase, getFinanceMetadataFromDatabase, getFixedExpensesFromDatabase, getRecurringIncomesFromDatabase, getReportSignalStatusesFromDatabase } from "./repository";
+import { getBusinessSalaryCapFromDatabase, getFinanceDatasetFromDatabase, getFinanceMetadataFromDatabase, getFixedExpensesFromDatabase, getRecurringIncomesFromDatabase } from "./repository";
 
 export async function getFinanceDataset(): Promise<FinanceDataset> {
   return getFinanceDatasetFromDatabase();
@@ -17,6 +17,6 @@ export async function getRecurringIncomes() {
   return getRecurringIncomesFromDatabase();
 }
 
-export async function getReportSignalStatuses(period: string, periodType: "month" | "quarter" | "year") {
-  return getReportSignalStatusesFromDatabase(period, periodType);
+export async function getBusinessSalaryCap() {
+  return getBusinessSalaryCapFromDatabase();
 }

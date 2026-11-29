@@ -1,11 +1,11 @@
 import type { FinanceDataset } from "./bank-import";
-import { getPrivateExpenseReport, getReportPeriodLabel, type ReportPeriodType, type ReportReferenceWindow } from "./reporting";
+import { getPrivateExpenseReport, getReportPeriodLabel, type PrivateExpenseReportOptions, type ReportPeriodType, type ReportReferenceWindow } from "./reporting";
 import { encodeExcelCsv } from "@/lib/csv";
 import { FINANCIAL_CONTRACT_VERSION } from "./financial-contract";
 import { CSV_PRODUCT_VERSION } from "./csv-product-contract";
 
-export function toReportCsv(dataset: FinanceDataset, period: string, periodType: ReportPeriodType, referenceWindow: ReportReferenceWindow = 3) {
-  const report = getPrivateExpenseReport(dataset.transactions, dataset.categories, period, referenceWindow, periodType);
+export function toReportCsv(dataset: FinanceDataset, period: string, periodType: ReportPeriodType, referenceWindow: ReportReferenceWindow = 3, options: PrivateExpenseReportOptions = {}) {
+  const report = getPrivateExpenseReport(dataset.transactions, dataset.categories, period, referenceWindow, periodType, options);
   const referenceLabel = `Gemiddelde vorige ${report.referenceMonths.length} ${report.referenceMonths.length === 1 ? "periode" : "periodes"}`;
   const rows: Array<Array<string | number | null>> = [
     ["Rapport", reportName(periodType)],

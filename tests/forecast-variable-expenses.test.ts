@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AVERAGE_DAYS_PER_MONTH, buildHistoricalDailyRates, estimateDailyVariableRate, estimateVariableExpensesUntil, hasLimitedSpendingHistory, medianMonthlyTotal, monthlySpendingTotals } from "../src/modules/finance/forecast-variable-expenses";
+import { AVERAGE_DAYS_PER_MONTH, buildHistoricalDailyRates, estimateDailyVariableRate, estimateSpendingTempo, resolveSpendingCoverage, estimateVariableExpensesUntil, hasLimitedSpendingHistory, medianMonthlyTotal, monthlySpendingTotals } from "../src/modules/finance/forecast-variable-expenses";
 import { isNonSpendingCategory, isSavingsTransferCategory, NON_SPENDING_CATEGORY_IDS, notNonSpendingCategorySql } from "../src/modules/finance/financial-contract";
 
 test("verwacht variabel uitgaventempo is de mediaan van de maandtotalen, niet de som van medianen per categorie", () => {
@@ -103,4 +103,59 @@ test("met zes maanden historie verandert een eenmalige post de mediaan niet", ()
   const base = { asOf: "2026-11-29", categoryIds: ["huis-tuin"], firstCoveredMonth: "2026-04" };
   const withOneOff = buildHistoricalDailyRates({ ...base, transactions: [...ordinary, { categoryId: "huis-tuin", date: "2026-08-29", amount: -3218, oneOff: true }] });
   assert.equal(estimateDailyVariableRate(withOneOff), estimateDailyVariableRate(buildHistoricalDailyRates({ ...base, transactions: ordinary })));
+});
+
+const tempoMonths = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"];
+const tempoTransactions = tempoMonths.map((month, index) => ({ categoryId: "boodschappen", date: `${month}-12`, amount: -(600 + index * 10) }));
+const mainAccount = { id: "betaal", type: "betaalrekening", ownAccount: true, firstMonth: "2026-04" };
+
+test("een nieuwe rekening met alleen transacties van deze maand verandert het tempo niet", () => {
+  const base = estimateSpendingTempo({ asOf: "2026-11-29", categoryIds: ["boodschappen"], transactions: tempoTransactions, accounts: [mainAccount] });
+  const withNewAccount = estimateSpendingTempo({
+    asOf: "2026-11-29",
+    categoryIds: ["boodschappen"],
+    transactions: [...tempoTransactions, { categoryId: "boodschappen", date: "2026-11-20", amount: -900 }],
+    accounts: [mainAccount, { id: "nieuw", type: "betaalrekening", ownAccount: true, firstMonth: "2026-11" }],
+  });
+  assert.ok(base.dailyVariableRate > 0);
+  assert.equal(withNewAccount.dailyVariableRate, base.dailyVariableRate);
+  assert.equal(withNewAccount.limitedSpendingHistory, false);
+  assert.deepEqual(withNewAccount.coverage.coveredAccountIds, ["betaal"]);
+  // Also a payment account that only started last month (no complete month yet) does not shift coverage.
+  const lastMonth = estimateSpendingTempo({ asOf: "2026-11-29", categoryIds: ["boodschappen"], transactions: tempoTransactions, accounts: [mainAccount, { id: "okt", type: "betaalrekening", ownAccount: true, firstMonth: "2026-10" }] });
+  assert.equal(lastMonth.dailyVariableRate, base.dailyVariableRate);
+});
+
+test("spaar- en beleggingsrekeningen en uitgesloten rekeningen bepalen de dekking nooit", () => {
+  const coverage = resolveSpendingCoverage([
+    mainAccount,
+    { id: "spaar", type: "spaarrekening", ownAccount: true, firstMonth: "2026-09" },
+    { id: "beleg", type: "beleggingsrekening", ownAccount: true, firstMonth: "2026-09" },
+    { id: "extern", type: "betaalrekening", ownAccount: false, firstMonth: "2026-09" },
+    { id: "uitgesloten", type: "betaalrekening", ownAccount: true, excludedFromImport: true, firstMonth: "2026-09" },
+  ], "2026-11-29");
+  assert.equal(coverage.firstCoveredMonth, "2026-04");
+  // A second covered payment account with a later start does narrow the window to its complete months.
+  assert.equal(resolveSpendingCoverage([mainAccount, { id: "tweede", type: "betaalrekening", ownAccount: true, firstMonth: "2026-08" }], "2026-11-29").firstCoveredMonth, "2026-08");
+});
+
+test("zonder gedekte betaalrekening geldt de korte-historiebuffer en is het tempo nooit stil 0", () => {
+  // Only a payment account that started last month: its partial month is used, with the buffer flag.
+  const partial = estimateSpendingTempo({
+    asOf: "2026-11-29",
+    categoryIds: ["boodschappen"],
+    transactions: [{ categoryId: "boodschappen", date: "2026-10-20", amount: -450 }, { categoryId: "boodschappen", date: "2026-11-05", amount: -300 }],
+    accounts: [{ id: "nieuw", type: "betaalrekening", ownAccount: true, firstMonth: "2026-10" }],
+  });
+  assert.ok(partial.dailyVariableRate > 0);
+  assert.equal(partial.limitedSpendingHistory, true);
+  // Only this month: the spending so far per elapsed day.
+  const fresh = estimateSpendingTempo({
+    asOf: "2026-11-10",
+    categoryIds: ["boodschappen"],
+    transactions: [{ categoryId: "boodschappen", date: "2026-11-05", amount: -300 }],
+    accounts: [{ id: "nieuw", type: "betaalrekening", ownAccount: true, firstMonth: "2026-11" }, { id: "spaar", type: "spaarrekening", ownAccount: true, firstMonth: "2025-01" }],
+  });
+  assert.equal(fresh.dailyVariableRate, 30);
+  assert.equal(fresh.limitedSpendingHistory, true);
 });
