@@ -1,38 +1,42 @@
-import { recurringOccurrence } from "./recurrence";
-import type { ForecastConfidence, ForecastEvidenceStatus } from "./forecast-evidence";
-import type { Frequency } from "./types";
+import { addDays, projectCashflow, type CashflowProjection, type ProjectedEvent, type ProjectionSource, type ProjectionSourceType } from "./cashflow-projection";
 
-export type ForwardSourceType = "income" | "expense" | "reservation" | "one_off";
+export type ForwardSourceType = ProjectionSourceType | "variable";
 
-export interface ForwardPlanningSource {
+/** Planning uses the shared projection sources (rekencontract v3). */
+export type ForwardPlanningSource = ProjectionSource;
+
+export interface ForwardPlanningEvent extends Omit<ProjectedEvent, "sourceType"> {
   sourceType: ForwardSourceType;
-  sourceId: string;
-  label: string;
-  amount: number;
-  direction: "income" | "expense";
-  date: string;
-  frequency?: Frequency;
-  estimated: boolean;
-  status: ForecastEvidenceStatus;
-  confidence: ForecastConfidence;
-  accountLabel: string;
-  sourceHref: string;
 }
 
-export interface ForwardPlanningEvent extends ForwardPlanningSource {
-  eventKey: string;
-  projectedBalance: number;
-}
+export const VARIABLE_SPENDING_LABEL = "Dagelijkse uitgaven (geschat)";
 
 export interface ForwardPlanningModel {
   asOf: string;
   endDate: string;
   horizonDays: 30 | 60 | 90;
   openingBalance: number;
+  /** Lowest balance before income within the chosen 30/60/90 days. */
   lowestBalance: number;
+  lowestBalanceDate: string;
   closingBalance: number;
   events: ForwardPlanningEvent[];
   weeks: Array<{ key: string; label: string; events: ForwardPlanningEvent[]; lowestBalance: number }>;
+  /** Same figure as Vandaag: lowest point within the v3 horizon minus the uncertainty margin. */
+  safeToSpend: number;
+  shortfall: boolean;
+  lowPoint: CashflowProjection["lowPoint"];
+  horizon: CashflowProjection["horizon"];
+  dailyVariableRate: number;
+  dailyAmount?: number;
+  bridge: CashflowProjection["bridge"];
+  /** Serializable projection input, so a scenario can re-run the same engine. */
+  projection: {
+    sources: ForwardPlanningSource[];
+    skippedEventKeys: string[];
+    dailyVariableRate: number;
+    limitedSpendingHistory: boolean;
+  };
 }
 
 export function buildForwardPlanning(input: {
@@ -41,18 +45,26 @@ export function buildForwardPlanning(input: {
   openingBalance: number;
   sources: ForwardPlanningSource[];
   skippedEventKeys?: Set<string>;
+  dailyVariableRate?: number;
+  limitedSpendingHistory?: boolean;
 }): ForwardPlanningModel {
   const endDate = addDays(input.asOf, input.horizonDays);
-  const expanded = input.sources.flatMap((source) => expandSource(source, input.asOf, endDate))
-    .filter((event) => !input.skippedEventKeys?.has(event.eventKey))
-    .sort((a, b) => a.date.localeCompare(b.date) || (a.direction === b.direction ? a.label.localeCompare(b.label, "nl") : a.direction === "expense" ? -1 : 1));
-  let balance = roundMoney(input.openingBalance);
-  let lowestBalance = balance;
-  const events = expanded.map((event) => {
-    balance = roundMoney(balance + (event.direction === "income" ? event.amount : -event.amount));
-    lowestBalance = Math.min(lowestBalance, balance);
-    return { ...event, projectedBalance: balance };
+  const dailyVariableRate = input.dailyVariableRate ?? 0;
+  const projection = projectCashflow({
+    asOf: input.asOf,
+    openingBalance: input.openingBalance,
+    dailyVariableRate,
+    sources: input.sources,
+    skippedEventKeys: input.skippedEventKeys,
+    limitedSpendingHistory: input.limitedSpendingHistory,
+    through: endDate,
   });
+  const days = projection.days.filter((day) => day.date <= endDate);
+  const dayByDate = new Map(days.map((day) => [day.date, day]));
+  const variableEvents = weeklyVariableEvents(input.asOf, endDate, projection.dailyVariableRate, dayByDate);
+  const events: ForwardPlanningEvent[] = [...projection.events.filter((event) => event.date <= endDate), ...variableEvents]
+    .sort((a, b) => a.date.localeCompare(b.date) || rank(a) - rank(b) || a.label.localeCompare(b.label, "nl"));
+  const lowest = days.reduce((low, day) => (day.beforeIncome < low.beforeIncome ? day : low), days[0]);
   const weeks = new Map<string, ForwardPlanningEvent[]>();
   for (const event of events) {
     const key = mondayOfWeek(event.date);
@@ -62,35 +74,67 @@ export function buildForwardPlanning(input: {
     asOf: input.asOf,
     endDate,
     horizonDays: input.horizonDays,
-    openingBalance: roundMoney(input.openingBalance),
-    lowestBalance: roundMoney(lowestBalance),
-    closingBalance: roundMoney(balance),
+    openingBalance: projection.openingBalance,
+    lowestBalance: roundMoney(lowest.beforeIncome),
+    lowestBalanceDate: lowest.date,
+    closingBalance: roundMoney(days.at(-1)?.end ?? projection.openingBalance),
     events,
     weeks: Array.from(weeks.entries()).map(([key, weekEvents]) => ({
       key,
       label: weekLabel(key),
       events: weekEvents,
-      lowestBalance: Math.min(...weekEvents.map((event) => event.projectedBalance)),
+      lowestBalance: roundMoney(Math.min(...days.filter((day) => mondayOfWeek(day.date) === key).map((day) => day.beforeIncome))),
     })),
+    safeToSpend: projection.safeToSpend,
+    shortfall: projection.shortfall,
+    lowPoint: projection.lowPoint,
+    horizon: projection.horizon,
+    dailyVariableRate: projection.dailyVariableRate,
+    dailyAmount: projection.dailyAmount,
+    bridge: projection.bridge,
+    projection: {
+      sources: input.sources,
+      skippedEventKeys: Array.from(input.skippedEventKeys ?? []),
+      dailyVariableRate,
+      limitedSpendingHistory: Boolean(input.limitedSpendingHistory),
+    },
   };
 }
 
-function expandSource(source: ForwardPlanningSource, asOf: string, endDate: string) {
-  const events: Array<Omit<ForwardPlanningEvent, "projectedBalance">> = [];
-  let date = source.date;
-  let occurrence = 0;
-  while (date < asOf && source.frequency) date = recurringOccurrence(source.date, source.frequency, ++occurrence);
-  while (date >= asOf && date <= endDate) {
-    events.push({ ...source, date, eventKey: `${source.sourceType}:${source.sourceId}:${date}` });
-    if (!source.frequency) break;
-    date = recurringOccurrence(source.date, source.frequency, ++occurrence);
-  }
-  return events;
+/** Expenses first, then the weekly daily-spending line, then income. */
+function rank(event: ForwardPlanningEvent) {
+  if (event.direction === "income") return 2;
+  return event.sourceType === "variable" ? 1 : 0;
 }
 
-function addDays(date: string, days: number) {
-  const [year, month, day] = date.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+/**
+ * The ordinary daily spending is subtracted day by day in the projection; the
+ * planning list shows it as one line per week, dated on the last day of the week.
+ */
+function weeklyVariableEvents(asOf: string, endDate: string, rate: number, dayByDate: Map<string, { beforeIncome: number }>): ForwardPlanningEvent[] {
+  if (rate <= 0) return [];
+  const totals = new Map<string, { last: string; days: number }>();
+  for (let date = addDays(asOf, 1); date <= endDate; date = addDays(date, 1)) {
+    const key = mondayOfWeek(date);
+    const current = totals.get(key);
+    totals.set(key, { last: date, days: (current?.days ?? 0) + 1 });
+  }
+  return Array.from(totals.entries()).map(([key, week]) => ({
+    sourceType: "variable" as const,
+    sourceId: "daily-spending",
+    label: VARIABLE_SPENDING_LABEL,
+    amount: roundMoney(rate * week.days),
+    direction: "expense" as const,
+    date: week.last,
+    nominalDate: week.last,
+    eventKey: `variable:daily-spending:${key}`,
+    estimated: true,
+    status: "strong_estimate" as const,
+    confidence: "medium" as const,
+    accountLabel: "Betaalrekeningen",
+    sourceHref: "/transacties?kind=uitgaven",
+    projectedBalance: roundMoney(dayByDate.get(week.last)?.beforeIncome ?? 0),
+  }));
 }
 
 function mondayOfWeek(date: string) {

@@ -12,7 +12,7 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { CategoryCorrectionForm } from "@/components/finance/category-correction-form";
 import { TransactionFilterForm } from "@/components/finance/transaction-filter-form";
-import { bulkChangeTransactionCategory } from "@/modules/finance/actions";
+import { bulkChangeTransactionCategory, setTransactionOneOff } from "@/modules/finance/actions";
 import { getCategoryName } from "@/modules/finance/reporting";
 import type { TransactionSearchFilters, TransactionSearchResult } from "@/modules/finance/repository";
 import { transactionFiltersToParams } from "@/modules/finance/transaction-query";
@@ -161,7 +161,7 @@ export function TransactionSearch({ accounts, canEdit = true, categories, counte
                   <div className="min-w-0">
                     <p className="text-[0.68rem] font-semibold text-[var(--color-text-subtle)]">{formatDate(transaction.date)}</p>
                     <strong className="mt-1 block truncate text-sm text-brand" title={transaction.description}>{transactionLabel(transaction)}</strong>
-                    <span className="mt-0.5 block truncate text-[0.68rem] text-[var(--color-text-subtle)]">{accountName(transaction)}</span>
+                    <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.68rem] text-[var(--color-text-subtle)]"><span className="truncate">{accountName(transaction)}</span><OneOffControl transaction={transaction} canEdit={canEdit} /></span>
                   </div>
                 </div>
                 <Amount value={transaction.amount} className="shrink-0 text-sm" />
@@ -244,7 +244,7 @@ function TransactionTable({
       cell: ({ row }) => (
         <div className="min-w-0" title={row.original.description}>
           <span className="block truncate font-semibold text-[var(--color-text)]">{transactionLabel(row.original)}</span>
-          <span className="mt-0.5 block truncate text-[0.68rem] text-[var(--color-text-subtle)]">{accountName(row.original)}</span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.68rem] text-[var(--color-text-subtle)]"><span className="truncate">{accountName(row.original)}</span><OneOffControl transaction={row.original} canEdit={canEdit} /></span>
         </div>
       ),
     },
@@ -313,6 +313,28 @@ function CategoryCell({ transaction, canEdit, categories, sortedCategories }: { 
       suggestionScore={transaction.categorySuggestionScore}
       suggestionReason={transaction.categorySuggestionReason}
     />
+  );
+}
+
+/** Small "Eenmalig" badge with a toggle for the user's override (eenmalige grote posten). */
+function OneOffControl({ transaction, canEdit }: { transaction: Transaction; canEdit: boolean }) {
+  if (transaction.kind === "interne_overboeking") return null;
+  const isOneOff = Boolean(transaction.oneOff);
+  const offerToggle = canEdit && (isOneOff || transaction.oneOffOverride != null || Math.abs(transaction.amount) >= 500);
+  if (!isOneOff && !offerToggle) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1">
+      {isOneOff ? <span className="rounded-full bg-[var(--color-brand-subtle)] px-1.5 py-px text-[0.6rem] font-bold uppercase tracking-[0.08em] text-brand" title={transaction.oneOffOverride != null ? "Zelf als eenmalig gemarkeerd" : "Automatisch herkend als eenmalige grote post; telt niet mee in je gewone tempo"}>Eenmalig</span> : null}
+      {offerToggle ? (
+        <form action={setTransactionOneOff} className="inline">
+          <input type="hidden" name="transactionId" value={transaction.id} />
+          <input type="hidden" name="oneOff" value={isOneOff ? "false" : "true"} />
+          <button type="submit" className="text-[0.6rem] font-semibold text-[var(--color-text-subtle)] underline decoration-border underline-offset-2 hover:text-brand" aria-label={isOneOff ? `Markeer ${transactionLabel(transaction)} als niet eenmalig` : `Markeer ${transactionLabel(transaction)} als eenmalig`}>
+            {isOneOff ? "niet eenmalig" : "eenmalig?"}
+          </button>
+        </form>
+      ) : null}
+    </span>
   );
 }
 

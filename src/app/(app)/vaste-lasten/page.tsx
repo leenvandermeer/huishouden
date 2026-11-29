@@ -1,3 +1,4 @@
+import { installmentLabel } from "@/modules/finance/installments";
 import Link from "next/link";
 import { AlertTriangle, Ban, CircleAlert, Download } from "lucide-react";
 import { Button, ButtonLink, FieldLabel, Input, PageHeader, Select, StatusBadge, SubmitButton } from "@/components/ui";
@@ -290,7 +291,8 @@ function PayCycleTimeline({ incomes, incomeCandidates, expenses }: { incomes: Re
     ...incomes.map((income) => ({ id: `income-${income.id}`, label: income.label, amount: income.amount, date: income.nextExpectedOn, type: "income" as const, detail: "Zelf ingevuld" })),
     ...incomeCandidates.map((income) => ({ id: `income-${income.candidateId}`, label: income.label, amount: income.amount, date: income.date, type: "income" as const, detail: FORECAST_STATUS_LABELS[income.status] })),
     ...expenses.flatMap((expense) => {
-      if (expense.manualDueDateExpired) return [];
+      // Expired manual dates and finished instalment series have no next moment.
+      if (expense.manualDueDateExpired || expense.installment?.remaining === 0) return [];
       const date = fixedExpenseDueDate(expense);
       return date ? [{ id: `expense-${expense.id}`, label: expense.supplier, amount: expense.amount, date, type: "expense" as const, detail: !expense.nextDueOn ? `Schatting, ${dueDateConfidenceLabel(expense.dueDateConfidence)} zekerheid` : "Zelf ingevuld" }] : [];
     }),
@@ -403,6 +405,7 @@ function FixedExpenseRow({ canMutate, expense, categories, fixedCategories }: { 
             compact
           />
         ) : <DueDateSummary expense={expense} />}
+        {canMutate ? <InstallmentNote expense={expense} /> : null}
       </td>
       <td className="px-4 py-3 text-right">
         {canMutate ? <Input form={formId} name="amount" inputMode="decimal" defaultValue={String(expense.amount).replace(".", ",")} aria-label="Bedrag" className="text-right" /> : formatCurrency(expense.amount)}
@@ -436,6 +439,7 @@ function FixedExpenseMobileCard({ canMutate, expense, categories, fixedCategorie
           <strong className="block truncate text-sm font-medium text-[var(--color-text)]">{expense.supplier}</strong>
           <span className="mt-1 block text-xs leading-4 text-[var(--color-text-muted)]">{getCategoryName(categories, expense.categoryId)} · {dueDate ? formatDate(dueDate) : "datum onbekend"} · {expense.nextDueOn ? "Zelf ingevuld" : dueDate ? `Schatting (${confidenceShortLabel(expense.dueDateConfidence)})` : "Niet te schatten"}</span>
           {expense.manualDueDateExpired ? <span className="mt-1 block text-[0.68rem] text-[var(--color-warning)]">Handmatige datum verlopen</span> : null}
+          <InstallmentNote expense={expense} />
         </span>
         <span className="text-right">
           <strong className="money-value block text-sm font-medium text-[var(--color-text)]">{formatCurrency(expense.amount)}</strong>
@@ -485,8 +489,14 @@ function DueDateSummary({ expense }: { expense: FixedExpense }) {
         {expense.nextDueOn ? "Zelf ingevuld" : dueDate ? expense.dueDateReason ?? `Schatting · ${dueDateConfidenceLabel(expense.dueDateConfidence)} zekerheid · ${expense.dueDateEvidenceCount ?? 0} afschrijvingen` : "Geen eerdere afschrijving gevonden"}
       </span>
       {expense.manualDueDateExpired ? <span className="mt-1 block text-[0.68rem] text-[var(--color-warning)]">Datum verlopen — bijwerken of automatisch laten schatten</span> : null}
+      <InstallmentNote expense={expense} />
     </div>
   );
+}
+
+function InstallmentNote({ expense }: { expense: FixedExpense }) {
+  const label = installmentLabel(expense.installment);
+  return label ? <span className="mt-1 block text-[0.68rem] text-[var(--color-text-muted)]">{label}</span> : null;
 }
 
 function confidenceShortLabel(confidence: FixedExpense["dueDateConfidence"]) {

@@ -1,3 +1,4 @@
+import { projectCashflow, type ProjectionSource } from "./cashflow-projection";
 import type { ForwardPlanningEvent, ForwardPlanningModel } from "./forward-planning";
 
 export type ScenarioType = "one_off_expense" | "monthly_expense" | "extra_reservation" | "income_change";
@@ -30,12 +31,16 @@ export interface ScenarioComparison {
 
 export function buildScenarioComparison(input: {
   planning: ForwardPlanningModel;
-  safeToSpend: number;
-  safeThrough: string;
+  /** Defaults to the planning's v3 safe-to-spend (same number as Vandaag). */
+  safeToSpend?: number;
+  safeThrough?: string;
   scenario: MoneyScenario;
 }): ScenarioComparison {
+  const safeToSpend = input.safeToSpend ?? input.planning.safeToSpend;
+  const safeThrough = input.safeThrough ?? input.planning.horizon.date;
   const scenario = normalizeScenario(input.scenario, input.planning.asOf, input.planning.endDate);
   const baselineEvents = input.planning.events.map(toSignedEvent);
+  const scenarioSafe = scenarioSafeToSpend(input.planning, scenario, safeToSpend, safeThrough);
   const scenarioEvents = buildScenarioEvents(scenario, input.planning.events, input.planning.endDate);
   const dates = Array.from(new Set([input.planning.asOf, input.planning.endDate, endOfMonth(input.planning.asOf), ...baselineEvents.map((event) => event.date), ...scenarioEvents.map((event) => event.date)])).sort();
   const points = dates.map((date) => ({
@@ -48,15 +53,48 @@ export function buildScenarioComparison(input: {
   const scenarioMonthEnd = balanceAt(points, monthEnd, "scenario", input.planning.openingBalance);
   const baselineLowest = Math.min(input.planning.openingBalance, ...points.map((point) => point.baseline));
   const scenarioLowest = Math.min(input.planning.openingBalance, ...points.map((point) => point.scenario));
-  const safeImpact = sumThrough(scenarioEvents, input.safeThrough);
-  const baseline = { safeToSpend: money(input.safeToSpend), lowestBalance: money(baselineLowest), monthEndBalance: money(baselineMonthEnd) };
-  const changed = { safeToSpend: money(input.safeToSpend + safeImpact), lowestBalance: money(scenarioLowest), monthEndBalance: money(scenarioMonthEnd) };
+  const baseline = { safeToSpend: money(safeToSpend), lowestBalance: money(baselineLowest), monthEndBalance: money(baselineMonthEnd) };
+  const changed = { safeToSpend: money(scenarioSafe), lowestBalance: money(scenarioLowest), monthEndBalance: money(scenarioMonthEnd) };
   const difference = {
     safeToSpend: money(changed.safeToSpend - baseline.safeToSpend),
     lowestBalance: money(changed.lowestBalance - baseline.lowestBalance),
     monthEndBalance: money(changed.monthEndBalance - baseline.monthEndBalance),
   };
-  return { input: scenario, asOf: input.planning.asOf, endDate: input.planning.endDate, monthEnd, safeThrough: input.safeThrough, baseline, scenario: changed, difference, points, conclusion: scenarioConclusion(scenario, changed, difference) };
+  return { input: scenario, asOf: input.planning.asOf, endDate: input.planning.endDate, monthEnd, safeThrough, baseline, scenario: changed, difference, points, conclusion: scenarioConclusion(scenario, changed, difference) };
+}
+
+/**
+ * Re-run the shared cash-flow engine with the scenario as extra one-off
+ * sources, so the scenario's safe-to-spend follows exactly the same rules
+ * (horizon, low point, buffer) as Vandaag and Planning.
+ */
+function scenarioSafeToSpend(planning: ForwardPlanningModel, scenario: MoneyScenario, baselineSafe: number, safeThrough: string) {
+  const scenarioEvents = buildScenarioEvents(scenario, planning.events, planning.endDate);
+  if (!planning.projection) return baselineSafe + sumThrough(scenarioEvents, safeThrough);
+  const extra: ProjectionSource[] = scenarioEvents.filter((event) => event.amount !== 0).map((event, index) => ({
+    sourceType: "one_off",
+    sourceId: `scenario-${index}`,
+    label: scenario.label,
+    // An income change adjusts the income itself (after the balance before income), not an extra expense.
+    amount: scenario.type === "income_change" ? event.amount : Math.abs(event.amount),
+    direction: scenario.type === "income_change" || event.amount > 0 ? "income" : "expense",
+    date: event.date,
+    estimated: false,
+    status: "manual",
+    confidence: "high",
+    accountLabel: "Scenario",
+    sourceHref: "/scenario",
+  }));
+  const run = (sources: ProjectionSource[]) => projectCashflow({
+    asOf: planning.asOf,
+    openingBalance: planning.openingBalance,
+    dailyVariableRate: planning.projection.dailyVariableRate,
+    sources,
+    skippedEventKeys: new Set(planning.projection.skippedEventKeys),
+    limitedSpendingHistory: planning.projection.limitedSpendingHistory,
+  }).safeToSpend;
+  // Apply the scenario's effect on top of the given baseline so both always share one reference.
+  return baselineSafe + (run([...planning.projection.sources, ...extra]) - run(planning.projection.sources));
 }
 
 function buildScenarioEvents(scenario: MoneyScenario, baseEvents: ForwardPlanningEvent[], endDate: string) {

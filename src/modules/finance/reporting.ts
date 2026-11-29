@@ -820,6 +820,8 @@ export function getFixedExpenseHealthSignals(transactions: Transaction[], fixedE
     const matches = currentExpenses.filter((transaction) => supplierMatches(expense.supplier, transaction.counterparty || transaction.description));
     const actual = roundMoney(matches.reduce((sum, transaction) => sum + Math.abs(transaction.amount), 0));
     if (actual === 0) {
+      // A finished instalment series ("Termijn 8 van 8") is not expected in later months.
+      if (expense.installment?.remaining === 0) continue;
       signals.push({
         id: `missing:${expense.id}`,
         type: "missing",

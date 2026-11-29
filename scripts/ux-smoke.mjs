@@ -67,11 +67,12 @@ try {
   await macbook.page.goto(`${baseUrl}/dashboard`, { waitUntil: "domcontentloaded" });
   await macbook.page.getByRole("heading", { level: 1, name: "Vandaag" }).waitFor();
   const primaryAnswer = await macbook.page.locator(".stats-strip__lead small").innerText();
-  if (!primaryAnswer.includes(" op ")) throw new Error("Vandaag noemt niet zowel inkomstenbron als datum in het hoofdantwoord");
-  await macbook.page.locator(".stats-strip dt").getByText("Verwachte uitgaven", { exact: true }).waitFor();
+  if (!/laagste punt|vóór/.test(primaryAnswer)) throw new Error("Vandaag noemt de datum van het laagste punt niet in het hoofdantwoord");
+  const todaySafeValue = (await macbook.page.locator(".stats-strip__lead dd, .stats-strip__lead strong").first().innerText()).trim();
+  await macbook.page.locator(".stats-strip dt").getByText("Laagste saldo", { exact: true }).waitFor();
   const calculationDetails = macbook.page.locator("details.runway-breakdown");
   await calculationDetails.locator("summary").click();
-  await calculationDetails.getByText("rekencontract 2.0.0", { exact: false }).waitFor();
+  await calculationDetails.getByText("rekencontract 3.0.0", { exact: false }).waitFor();
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook.png`, fullPage: true, caret: "initial" });
 
   await macbook.page.goto(`${baseUrl}/transacties`, { waitUntil: "domcontentloaded" });
@@ -87,7 +88,7 @@ try {
   const filteredExport = await macbook.context.request.get(`${baseUrl}/api/export/transactions?categoryId=geen&sortBy=amount&sortDirection=asc`);
   if (filteredExport.status() !== 200 || !(await filteredExport.text()).includes('"# csv_product_version";"1.1"')) throw new Error("Gefilterde transactie-CSV voldoet niet aan productcontract 1.1");
   const todayExport = await macbook.context.request.get(`${baseUrl}/api/export/today`);
-  if (todayExport.status() !== 200 || !(await todayExport.text()).includes('"Veilig te besteden"')) throw new Error("Vandaag-CSV ontbreekt of reconcileert niet zichtbaar");
+  if (todayExport.status() !== 200 || !(await todayExport.text()).includes('"# calculation_contract";"3.0.0"')) throw new Error("Vandaag-CSV ontbreekt of volgt rekencontract 3.0.0 niet");
   const forwardExport = await macbook.context.request.get(`${baseUrl}/api/export/forward`);
   if (forwardExport.status() !== 200 || !(await forwardExport.text()).includes('"frequency"')) throw new Error("Vooruit-CSV ontbreekt of mist frequentie");
   await macbook.page.goto(`${baseUrl}/vermogen`, { waitUntil: "domcontentloaded" });
@@ -116,9 +117,12 @@ try {
 
   await macbook.page.goto(`${baseUrl}/planning?days=30`, { waitUntil: "domcontentloaded" });
   await macbook.page.getByRole("heading", { level: 1, name: "De komende 30 dagen" }).waitFor();
-  await macbook.page.getByText(/Dagelijkse uitgaven zoals boodschappen zijn hier niet in meegerekend/).waitFor();
+  if (await macbook.page.getByText(/Dagelijkse uitgaven zoals boodschappen zijn hier niet in meegerekend/).count()) throw new Error("Planning toont nog de oude disclaimer over dagelijkse uitgaven");
+  await macbook.page.getByText(/gewone uitgaventempo/).first().waitFor();
+  const planningSafeValue = (await macbook.page.locator(".stats-strip__lead dd, .stats-strip__lead strong").first().innerText()).trim();
+  if (planningSafeValue !== todaySafeValue) throw new Error(`Planning (${planningSafeValue}) en Vandaag (${todaySafeValue}) tonen een ander Veilig-bedrag`);
   for (const label of ["30 dagen", "60 dagen", "90 dagen"]) await macbook.page.getByRole("link", { name: label, exact: true }).waitFor();
-  await macbook.page.getByText("Laagste verwachte ruimte", { exact: true }).waitFor();
+  await macbook.page.getByText("Laagste saldo binnen 30 dagen", { exact: true }).waitFor();
   await macbook.page.getByRole("heading", { level: 2, name: "Van week tot week" }).waitFor();
   if (await macbook.page.getByText("Je planning beheren", { exact: true }).count()) throw new Error("Oud beheerblok staat nog onderaan Planning");
   const ninetyDayExport = await macbook.context.request.get(`${baseUrl}/api/export/forward?days=90`);
@@ -197,10 +201,12 @@ try {
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-groot-scherm-vermogen.png`, fullPage: true, caret: "initial" });
 
   await macbook.page.setViewportSize({ width: 1512, height: 982 });
+  await macbook.page.goto(`${baseUrl}/inzicht?rapport=overzicht`, { waitUntil: "domcontentloaded" });
+  await macbook.page.getByRole("heading", { level: 2, name: "Vier antwoorden", exact: true }).waitFor();
   await macbook.page.goto(`${baseUrl}/inzicht?rapport=trends`, { waitUntil: "domcontentloaded" });
   const charts = macbook.page.getByTestId("financial-chart");
   await charts.first().waitFor();
-  await macbook.page.getByRole("heading", { level: 2, name: "Vier antwoorden", exact: true }).waitFor();
+  if (await macbook.page.getByRole("heading", { level: 2, name: "Vier antwoorden", exact: true }).count()) throw new Error("Vier antwoorden staat nog op Trends");
   if (await charts.count() === 0) throw new Error("Rapport bevat geen interactieve grafieken");
   if (!(await charts.first().getAttribute("aria-label"))) throw new Error("Grafieken missen een toegankelijke beschrijving");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapporten.png`, fullPage: true, caret: "initial" });
@@ -209,8 +215,6 @@ try {
   const referenceSelect = macbook.page.getByLabel("Vergelijk met", { exact: true });
   if (await referenceSelect.inputValue() !== "6") throw new Error("Rapportage bewaart de gekozen zes referentieperiodes niet");
   await macbook.page.getByText(/Gem\. [1-6] periodes/).first().waitFor();
-  await macbook.page.getByRole("heading", { level: 2, name: "Uitleg in gewone taal" }).waitFor();
-  await macbook.page.getByText("Regelgebaseerde uitleg", { exact: true }).waitFor();
   const reportExport = await macbook.context.request.get(`${baseUrl}/api/export/report?periodType=month&referencePeriods=6`);
   const reportCsv = await reportExport.text();
   if (reportExport.status() !== 200 || !reportCsv.includes('"Referentieperiodes"') || !reportCsv.includes('"Gemiddelde vorige 6 periodes"')) throw new Error("Rapport-CSV gebruikt de gekozen referentieperiode niet");
@@ -244,7 +248,6 @@ try {
 
   await macbook.page.goto(`${baseUrl}/rapportages?periodType=month&view=acties&referencePeriods=6`, { waitUntil: "domcontentloaded" });
   await macbook.page.getByRole("heading", { level: 2, name: "Wat verdient aandacht?" }).waitFor();
-  await macbook.page.getByText("Deterministische controle", { exact: true }).waitFor();
   const reportActionsOverflow = await macbook.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   if (reportActionsOverflow) throw new Error("Rapportageacties heeft horizontale overflow op MacBook");
   await macbook.page.screenshot({ path: `${outputDir}/huishouden-ux-macbook-rapportageacties.png`, fullPage: true, caret: "initial" });

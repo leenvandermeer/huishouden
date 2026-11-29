@@ -1,47 +1,113 @@
-# Financieel rekencontract 2.0.0
+# Financieel rekencontract 3.0.0
 
 Status: normatief voor Vandaag, rapportages en nieuwe resultaat-exports. Tijdzone: `Europe/Amsterdam`.
 
-Dit document beschrijft wat de financiële begrippen betekenen en hoe bedragen reproduceerbaar worden berekend. De uitvoerbare constanten en formule staan in `src/modules/finance/financial-contract.ts`.
+Dit document beschrijft wat de financiële begrippen betekenen en hoe bedragen reproduceerbaar worden berekend. De uitvoerbare constanten en formule staan in `src/modules/finance/financial-contract.ts`; de gedeelde dagprojectie staat in `src/modules/finance/cashflow-projection.ts` (`projectCashflow`). Vandaag, Planning, Scenario, Vier antwoorden en de exports gebruiken die ene motor met dezelfde bronnen (`collectForecastSources` in de repository).
 
-## Peildatum en horizon
+## Peildatum en horizon (3.0.0)
 
-- **Peildatum**: de Amsterdamse kalenderdatum waarop de prognose wordt gemaakt.
-- **Horizon**: de datum van het eerstvolgende herkende of geplande structurele inkomen.
-- Als geen volgend structureel inkomen bekend is, wordt de laatste kalenderdag van de maand gebruikt.
-- Betalingen op of vóór de horizon staan in de tijdlijn. Voor tijdsevenredige dagelijkse uitgaven telt de inkomensdag zelf niet mee: het bedrag is bedoeld om die dag te bereiken.
-- Een inkomstenbron met een datum vóór de peildatum mag nooit als horizon worden gebruikt.
-- Is op de peildatum al structureel inkomen geboekt, dan zit dat in de bankstand. Een handmatig gepland inkomen met de peildatum als datum schuift dan door naar de volgende termijn.
+- **Peildatum** (`asOf`): de Amsterdamse kalenderdatum waarop de prognose wordt gemaakt.
+- **Ankerinkomen**: het structurele inkomen (handmatig gepland of herkend) met het hoogste maandequivalent (vierwekelijks × 13/12, kwartaal ÷ 3, jaarlijks ÷ 12).
+- **Horizon** `H = min(asOf + 62, max(asOf + 31, tweede voorkomen van het ankerinkomen))`. Reden `income_cycle` (tot het tweede inkomen, eventueel afgekapt op 62 dagen), `minimum_days` (minimaal 31 dagen) of `no_income` (geen structureel inkomen: `asOf + 31`).
+- Waarom het tweede voorkomen: het eerstvolgende inkomen is al nodig voor de lasten van de periode daarna. Stoppen bij het eerste inkomen (versie 2.0.0) liet die lasten buiten beeld.
+- Is op de peildatum al structureel inkomen geboekt, dan zit dat in de bankstand; het volgende voorkomen telt pas een cyclus later.
+
+## Dagprojectie
+
+Startsaldo `S₀` = stand van de actieve **betaalrekeningen**. Spaar- en beleggingsrekeningen tellen niet mee.
+
+```text
+dag 0 (peildatum):   B = S₀ − uitgaven(0) − reserveringen(0); Bpre(0) = B; B += inkomsten(0)
+dag d ∈ (asOf, H]:    B(d) = B(d−1) − r − Σuitgaven(d) − Σreserveringen(d)
+                      Bpre(d) = B(d)          (vóór de inkomsten van die dag)
+                      B(d) += Σinkomsten(d)
+```
+
+- `r` = de som van de mediane dagtempo's per variabele categorie over de laatste zes volledige maanden (zie Uitgaventempo).
+- **Uitgaven**: alle herhalingen van vaste lasten binnen H, eenmalig geplande posten (`planned_cash_events`) op hun datum. **Reserveringen**: maandreserveringen van potjes op de laatste dag van iedere maand.
+- **Inkomsten**: alle structurele inkomens binnen H plus geplande bijschrijvingen. Bedrag naar zekerheid: handmatig of hoge zekerheid → mediaanbedrag; gemiddelde zekerheid → laagste waargenomen bedrag; lage zekerheid of afwijking → laagste bedrag én twee dagen later.
+- Overgeslagen voorkomens (`forecast_event_skips`), genegeerde inkomenskandidaten en herkende bronnen die al handmatig beheerd worden, tellen niet mee (geen dubbeltelling).
+
+## Hoofdformule (3.0.0)
+
+```text
+laagste punt  = min Bpre(d) over d ∈ [asOf, H]   (bij gelijke stand: de vroegste dag)
+veilig        = laagste punt − onzekerheidsbuffer (tot de datum van het laagste punt)
+per dag       = max(veilig, 0) / dagen(asOf, H)  — bovenop het gewone tempo r; bij een tekort: geen bedrag
+```
+
+Optelbrug tot het laagste punt `L` (exact op de cent, ook in de Vandaag-CSV):
+
+```text
+saldo nu (betaalrekeningen)
++ inkomsten met datum < L
+− vaste lasten en geplande uitgaven met datum ≤ L
+− reserveringen met datum ≤ L
+− dagelijkse uitgaven = r × dagen(asOf, L)
+= laagste punt
+− onzekerheidsbuffer
+= veilig te besteden
+```
+
+De uitkomst wordt **niet** op nul afgekapt. Negatief betekent een tekort; het scherm toont dan "Tekort € |X| vóór [datum]". Een al betaalde (ook eenmalige) uitgave zit in S₀ en krijgt geen extra correctie.
+
+### Rekenvoorbeeld (meldingscasus, testgeval)
+
+Peildatum 29-11-2026, S₀ € 2.236,33, r € 139,53 per dag, vaste lasten € 613,06 maandelijks op de 30e, salaris € 4.300 maandelijks op de 30e (hoge zekerheid), decemberlasten € 2.400 verspreid over 1–5 december.
+
+- Horizon: tweede salaris 30-12-2026 = asOf + 31 → H = 30-12-2026.
+- Laagste punt 30-12 (vóór het salaris): 2.236,33 + 4.300 − 3.626,12 − 31 × 139,53 = **−1.415,22**; buffer € 0 → **tekort € 1.415,22**.
+- Zonder de decemberlasten: **€ 984,78**, per dag € 31,77 bovenop € 139,53.
+
+Versie 2.0.0 toonde hier "€ 1.483,74 tot inkomen op 30-11": alleen de lasten tot morgen telden, terwijl het salaris van morgen nodig is voor heel december.
 
 ## Primaire begrippen
 
 | Begrip | Definitie |
 | --- | --- |
-| Op betaalrekeningen | Actuele bankstand van alle actieve betaalrekeningen op de peildatum. |
-| Vaste lasten vóór inkomen | Verwachte vaste afschrijvingen vanaf de peildatum tot vóór de gekozen horizon. |
-| Verwachte uitgaven vóór inkomen | Verwachte dagelijkse uitgaven tot de horizon op basis van het historische uitgaventempo per variabele categorie. |
-| Bewuste reserveringen | Geld dat expliciet apart is gezet en daarom niet vrij beschikbaar is. |
-| Onzekerheidsbuffer | Voorzichtige marge voor geschatte datums, een inkomensbron met beperkte historische zekerheid of een uitgaventempo op korte historie. |
-| Veilig te besteden | Bankstand min vaste lasten, verwachte uitgaven, bewuste reserveringen en onzekerheidsbuffer tot de horizon. |
+| Saldo nu | Actuele bankstand van alle actieve betaalrekeningen op de peildatum. |
+| Verwachte inkomsten | Structurele en geplande inkomsten vóór het laagste punt, naar zekerheid gewogen. |
+| Vaste lasten | Alle herhalingen van vaste lasten en geplande uitgaven tot en met het laagste punt. |
+| Reserveringen | Maandreserveringen voor potjes tot en met het laagste punt. |
+| Dagelijkse uitgaven | r × dagen tot het laagste punt. |
+| Onzekerheidsbuffer | Voorzichtige marge voor geschatte datums, inkomen met beperkte zekerheid of een uitgaventempo op korte historie, berekend tot het laagste punt. |
+| Laagste punt | Laagste verwachte saldo binnen de horizon, vóór de inkomsten van die dag. |
+| Veilig te besteden | Laagste punt min onzekerheidsbuffer. Negatief = tekort. |
+| Laagste saldo binnen N dagen (Planning) | Laagste Bpre binnen 30/60/90 dagen; informatief naast Veilig te besteden. |
 | Binnengekomen | Feitelijke positieve kasstroom in een gekozen historische periode, exclusief interne overboekingen en opname uit sparen/beleggen. |
-| Structurele inkomstenbron | Herhaald of handmatig gepland inkomen dat voor een toekomstige horizon mag worden gebruikt. |
+| Structurele inkomstenbron | Herhaald of handmatig gepland inkomen dat voor een toekomstige horizon mag worden gebruikt. Een eenmalige bijschrijving wordt nooit een inkomstenbron. |
 
-`Binnengekomen` en `structurele inkomstenbron` zijn bewust verschillend: een incidenteel betaalverzoek telt historisch als binnengekomen geld, maar mag niet automatisch de prognosehorizon bepalen.
+## Eenmalige grote posten
 
-## Hoofdformule
+Een uitgave (bedrag < 0, geen interne overboeking, geen `internal_transfer_group`, geen sparen/beleggen-categorie, niet gekoppeld aan een vaste last of met soort `vaste_last`) is **eenmalig** als:
 
-```text
-veilig te besteden
-= stand op betaalrekeningen
-− vaste lasten vóór horizon
-− verwachte uitgaven vóór horizon
-− bewuste reserveringen
-− onzekerheidsbuffer
-```
+1. `one_off_override = true`. Een override wint altijd; `false` betekent nooit eenmalig.
+2. Of **gefinancierd uit spaargeld**: binnen ±3 dagen een bijschrijving op een betaalrekening uit sparen (categorie potje-opname/ontsparen/sparen, of een interne overboeking vanaf een spaarrekening) van ≥ 80% van het bedrag, en het bedrag is ≥ € 500.
+3. Of `|bedrag| ≥ max(€ 1.000, 3 × mediane maanduitgave van de categorie, 0,4 × mediane totale variabele maanduitgave)` over de laatste zes volledige maanden met gegevens vóór de maand van de post, zonder eerdere eenmalige posten.
 
-Alle invoercomponenten worden eerst op eurocenten afgerond. Aftrekposten kunnen niet negatief zijn. De uitkomst mag wel negatief zijn: dat is een echt tekort en wordt niet op nul verborgen.
+Een **eenmalige bijschrijving**: geen intern geld of spaargeld, ≥ € 1.000, en óf een niet-structurele categorie, óf ≥ 3 × de mediaan van eerdere bedragen van dezelfde structurele bron (laatste zes volledige maanden).
 
-Sinds versie 1.1.0 ondersteunt de formule bewuste reserveringen, maar Vandaag geeft hiervoor nog `€ 0,00` door. Sparen en beleggen worden niet stilzwijgend als dagelijkse uitgaven behandeld. Expliciete reserveringsplanning is een uitbreidingswens.
+Opslag: `transactions.one_off_auto` (classificatie, `classifyOneOffTransactions` in `one-off-transactions.ts`) en `transactions.one_off_override` (keuze van de gebruiker; in de back-up). Effectief: `coalesce(one_off_override, one_off_auto)` (SQL-helper `oneOffSql`). De classificatie draait na iedere import, (bulk)hercategorisatie, regelwijziging, wijziging van vaste lasten, override, herstel van een back-up, én bij iedere `npm run db:migrate` (backfill bij deploy; idempotent, schrijft alleen gewijzigde rijen).
+
+| Onderdeel | Eenmalige posten |
+| --- | --- |
+| Uitgaventempo (mediaan) | Uitgesloten; de maand telt wel mee als historie. |
+| Inkomensherkenning en vaste-lastenkandidaten | Uitgesloten. |
+| Veilig te besteden | Geen extra correctie: een betaalde post zit al in S₀. |
+| Vier antwoorden | Vergelijking op gewone uitgaven (`spendableExpenses − oneOffExpenses`) met de naam van de post ("Exclusief eenmalige uitgave Louwman Brabant € 36.178 (betaald uit spaargeld)."); "overig" = gewone uitgaven − vaste lasten; kwartaal toont de gewone ruimte (zonder eenmalige posten en de spaaropnames die ze financierden). |
+| Rapportages en Jaar | Totalen blijven feitelijk. |
+
+## Afgelopen termijnen
+
+Bevat de omschrijving van de meest recente transactie van een vaste last "termijn N van M" (hoofdletterongevoelig), dan:
+
+- N = M: geen volgende termijn tot een nieuwe reeks begint (een nieuwe transactie met termijn 1). Vaste lasten toont "Laatste termijn betaald".
+- N < M: hoogstens nog M − N voorkomens in de projectie ("nog 1 termijn").
+- Zonder termijntekst verandert er niets.
+
+## Handmatige keuze wint van regels
+
+Een categorie die de gebruiker zelf kiest (`rule_applied` = "Handmatig gecorrigeerd" of "Bulk gecorrigeerd") wordt nooit door een regel of historische match overschreven: niet bij import, niet bij opnieuw toepassen van regels, niet bij het installeren van de marktmapping of het uitsluiten van een rekening. Een regel die de gebruiker zelf aanmaakt ("Voor alle betalingen van …" of op Mappingregels) deelt bestaande transacties wél opnieuw in, behalve handmatig gekozen ones; de transactie waarop de regel is gemaakt krijgt de nieuwe keuze. Predicaat: `notManuallyCategorizedSql` in `category-protection.ts`.
 
 ## Zekerheid en onzekerheidsbuffer
 
@@ -67,6 +133,8 @@ De onzekerheidsbuffer is reproduceerbaar:
 De buffer is een aftrekpost in de berekening en wordt apart getoond. Zij wordt dus niet verborgen in een ander bedrag.
 
 ## Verwachte uitgaven uit het uitgaventempo
+
+Sinds 3.0.0 sluit het tempo naast interne overboekingen ook sparen, beleggen, potje-opname, ontsparen en eenmalige posten uit; ook `reservering`-categorieën als sparen en beleggen tellen niet meer mee.
 
 Per actieve categorie van type `variabele_uitgave` of `reservering`:
 
@@ -100,7 +168,9 @@ verwacht voor periode = Σ per categorie: verwacht dagtempo × dagen van peildat
 
 Bij maandelijkse, kwartaal- en jaarbronnen worden betalingen van dezelfde bron binnen één kalendermaand opgeteld. Bij een herkend vierwekelijks ritme worden bedragen per betaaldag opgeteld, zodat twee betalingen in dezelfde maand niet samen één termijn worden. De bedragsschatting is de mediaan van maximaal zes recente betalingsperioden. Toekomstige waarnemingen tellen niet mee op een eerdere peildatum. Bronnen blijven onderling gescheiden. Daardoor worden salaris en ondernemingsinkomen niet tot één gemiddeld salaris vermengd.
 
-## Voorbeelden
+## Voorbeelden (2.0.0)
+
+De voorbeelden hieronder beschrijven de horizon van 2.0.0 (tot het eerstvolgende inkomen). Voor 3.0.0 geldt het rekenvoorbeeld onder Hoofdformule (3.0.0).
 
 Alle namen, datums en bedragen hieronder zijn fictieve rekenvoorbeelden.
 
@@ -161,6 +231,15 @@ Op 21 september zijn alleen juli en augustus bruikbaar, met dagtempo's €20 en 
 - De spreiding is historische steekproefstandaardafwijking maal de wortel van de tijdshorizon in maanden. Zij heeft geen kanspercentage. Historische foutmaten toetsen één maandstap, niet de nauwkeurigheid over zes maanden.
 - Ontbrekende, verschillende, toekomstige of meer dan zeven dagen oude saldodatums en ontbrekende transactiehistorie leiden tot zichtbare meldingen. Historische saldi zijn reconstructies uit de huidige stand, geen bewezen historische bankafschriften.
 
+## Verschil met versie 2.0.0
+
+- Horizon tot het tweede voorkomen van het ankerinkomen (31–62 dagen) in plaats van het eerstvolgende inkomen.
+- Dagprojectie met alle herhalingen van vaste lasten, alle structurele inkomens binnen H, reserveringen van potjes en geplande posten; veilig = laagste punt − buffer.
+- Inkomensbedrag naar zekerheid (mediaan / minimum / minimum en +2 dagen).
+- Het tempo sluit sparen, beleggen en eenmalige posten uit.
+- Planning rekent het gewone tempo mee (wekelijkse regel "Dagelijkse uitgaven (geschat)") en toont hetzelfde Veilig te besteden als Vandaag.
+- `calculateSafeToSpend` geeft `{ safeToSpend, lowPoint, bridge, shortfall }`.
+
 ## Verschil met versie 1.2.0
 
 1. Budgetten zijn uit het product verwijderd. Verwachte uitgaven gebruiken alleen nog de mediaan van het historische dagtempo per variabele categorie over de laatste zes afgeronde maanden; er is geen budgettempo en geen afzonderlijke "historische verhoging" meer.
@@ -195,7 +274,7 @@ De hoofdformule voor veilig te besteden blijft gelijk. De betekenis van de invoe
 
 ## Exportcontract
 
-- Financiële resultaat-CSV’s vermelden `Rekencontract;2.0.0`.
+- Financiële resultaat-CSV’s vermelden `Rekencontract;3.0.0` (`# calculation_contract`). De Vandaag-CSV bevat de optelbrug tot het laagste punt (`balance`, `addition`, `deduction`, `low_point`, `result`, `per_day`); de bedragen tellen exact op tot het resultaat. Het CSV-productcontract blijft 1.1 (kolommen ongewijzigd).
 - De volledige JSON-back-up en transactie-CSV vermelden dezelfde contractversie als metadata, los van de back-up-schemaversie.
 - De back-up-schemaversie beschrijft herstelcompatibiliteit; de rekencontractversie beschrijft de betekenis van financiële uitkomsten.
 - Een betekeniswijziging vereist een nieuwe contractversie en bijgewerkte voorbeelden en tests.

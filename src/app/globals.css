@@ -974,6 +974,19 @@ textarea {
   overflow: visible;
 }
 
+.runway-low-label {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--runway-dot, #f7f5ee);
+  color: currentColor;
+  font-size: 0.68rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
 .runway-caption {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;

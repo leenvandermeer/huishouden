@@ -34,6 +34,7 @@ import {
   upsertMonthClosure,
   upsertReportSignalStatus,
   updateTransactionCategory,
+  setTransactionOneOffOverride,
   writeAuditLog,
   type TransactionKindFilter,
   type TransactionSearchFilters,
@@ -56,6 +57,22 @@ export async function changeTransactionCategory(formData: FormData) {
   revalidatePath("/transacties");
   revalidatePath("/rapportages");
   revalidatePath("/categoriseren");
+}
+
+/** Mark a transaction as eenmalig / niet eenmalig (override) or back to automatic. */
+export async function setTransactionOneOff(formData: FormData) {
+  const user = await requireMutableUser();
+  const transactionId = String(formData.get("transactionId") ?? "");
+  const raw = String(formData.get("oneOff") ?? "");
+  if (!transactionId || !["true", "false", "auto"].includes(raw)) return;
+  const value = raw === "auto" ? null : raw === "true";
+  await setTransactionOneOffOverride(transactionId, value);
+  await writeAuditLog({ actorUserId: user.id, eventType: "transaction.one_off_changed", entityType: "transaction", entityId: transactionId, details: { oneOff: value } });
+  revalidatePath("/");
+  revalidatePath("/dashboard");
+  revalidatePath("/transacties");
+  revalidatePath("/planning");
+  revalidatePath("/inzicht");
 }
 
 export async function bulkChangeTransactionCategory(formData: FormData) {

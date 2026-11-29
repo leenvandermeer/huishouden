@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { getPool, query } from "../src/server/db/pool";
 import { getBalanceForecastData } from "../src/modules/finance/balance-forecast";
 import { getDashboardSummaryFromDatabase } from "../src/modules/finance/repository";
+import { getForwardPlanningFromDatabase } from "../src/modules/finance/forward-planning-service";
 import { toTodayCalculationCsv } from "../src/modules/finance/csv-product-contract";
 import { calculateSafeToSpend, FINANCIAL_CONTRACT_VERSION } from "../src/modules/finance/financial-contract";
 
@@ -13,13 +14,16 @@ async function main() {
   try {
     const mode = await query<{ default_transaction_read_only: string }>("show default_transaction_read_only");
     assert.equal(mode.rows[0].default_transaction_read_only, "on");
-    const [balance, dashboard] = await Promise.all([getBalanceForecastData(), getDashboardSummaryFromDatabase()]);
+    const [balance, dashboard, planning] = await Promise.all([getBalanceForecastData(), getDashboardSummaryFromDatabase(), getForwardPlanningFromDatabase(30)]);
     const today = dashboard.cashflowForecast;
     assert.ok([today.paymentBalance, today.scheduledExpenses, today.expectedVariableExpenses,
       today.explicitReservations, today.uncertaintyMargin, today.availableToSpend,
       balance.currentBalance, balance.forecastEnd, balance.avgMonthlyNet, balance.volatility].every(Number.isFinite));
-    const recomputed = calculateSafeToSpend(today);
+    const recomputed = calculateSafeToSpend({ ...today, lowPointDate: today.lowPoint.date });
     assert.equal(today.availableToSpend, recomputed.safeToSpend);
+    assert.equal(today.lowPoint.balance, recomputed.lowPoint.balance);
+    // Vandaag and Planning share one engine and must show the same number.
+    assert.equal(planning.model.safeToSpend, today.availableToSpend);
     assert.equal(today.calculationVersion, FINANCIAL_CONTRACT_VERSION);
     assert.equal(balance.history.at(-1)?.balance, balance.currentBalance);
     assert.ok(balance.monthlyFlows.every((point) => point.month < today.asOf.slice(0, 7)));

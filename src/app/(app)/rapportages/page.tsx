@@ -15,8 +15,6 @@ import {
   getCurrentReportPeriod,
   getPrivateExpenseReport,
   getReportExplanations,
-  getReportNarrative,
-  getReportPeriodDemonstrative,
   getReportPeriodLabel,
   getReportPeriodTypeLabel,
   getReportPeriodTypePlural,
@@ -84,7 +82,6 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   }));
   const privateExpenseReport = getPrivateExpenseReport(dataset.transactions, dataset.categories, selectedPeriod, referenceWindow, periodType);
   const explanations = getReportExplanations(dataset.transactions, dataset.categories, selectedPeriod, periodType, referenceWindow);
-  const narrative = getReportNarrative(dataset.transactions, dataset.categories, selectedPeriod, periodType, referenceWindow);
   const referenceLabel = privateExpenseReport.referenceMonths.length
     ? `Gem. ${privateExpenseReport.referenceMonths.length} ${privateExpenseReport.referenceMonths.length === 1 ? "periode" : "periodes"}`
     : "Geen historie";
@@ -103,7 +100,6 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   const periodTypeLabel = getReportPeriodTypeLabel(periodType);
   const periodTypeLabelLower = periodTypeLabel.toLowerCase();
   const periodTypePlural = getReportPeriodTypePlural(periodType);
-  const periodDemonstrative = getReportPeriodDemonstrative(periodType);
   const comparisonPeriodLabel = periodType === "month" ? periodLabel : periodLabel.replace(`${periodTypeLabel} `, "");
   const pageHeading = selectedView === "maanden" ? `${periodTypeLabel}overzicht ${comparisonPeriodLabel}` : `${currentView.title} ${periodLabel}`;
 
@@ -112,7 +108,6 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
       <PageHeader
         eyebrow="Rapporten"
         title={pageHeading}
-        description={selectedView === "maanden" ? `Vergelijk wat er per ${periodTypeLabelLower} binnenkwam en uitging.` : selectedView === "acties" ? "Werk controlepunten af zonder de analyse uit het oog te verliezen." : "Zie wat er binnenkwam, uitging en overbleef."}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={spendableMonthEnded >= 0 ? "success" : "warning"}>{resultStatus(spendableMonthEnded)}</StatusBadge>
@@ -199,8 +194,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
             savings={privateExpenseReport.totals.savings}
             investments={investments}
           />
-          <div className="mb-8 grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-            <ReportNarrativePanel narrative={narrative} referenceWindow={referenceWindow} periodTypePlural={periodTypePlural} />
+          <div className="mb-8">
             <ReportExplanationPanel explanations={explanations} />
           </div>
         </>
@@ -208,27 +202,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
         <ReportActionPanel signals={actionSignals} canMutate={canMutate} period={selectedPeriod} periodType={periodType} referenceWindow={referenceWindow} />
       )}
 
-      {selectedView === "maanden" ? (
-        <>
-          <section className={`mb-8 border border-border border-l-2 bg-[var(--color-panel-strong)] p-5 md:p-6 ${spendableMonthEnded >= 0 ? "border-l-[var(--color-success)]" : "border-l-[var(--color-warning)]"}`}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className={labelClass}>{resultStatus(spendableMonthEnded)}</p>
-                <h2 className="mt-1.5 text-base font-normal text-[var(--color-text)]">
-                  {spendableMonthEnded >= 0 ? `${periodDemonstrative} kon betaald worden` : `${periodDemonstrative} vroeg om spaargeld`}
-                </h2>
-                <p className="mt-1 max-w-3xl font-[family-name:var(--font-serif-house)] text-sm leading-6 text-[var(--color-text-muted)]">
-                  Beschikbaar is wat binnenkwam plus wat je van de spaarrekening haalde. Daarna gaan uitgaven, sparen en beleggen eraf.
-                </p>
-              </div>
-              <span className={`money-value text-3xl font-extralight ${spendableMonthEnded >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-warning)]"}`}>
-                {formatCurrency(spendableMonthEnded)}
-              </span>
-            </div>
-          </section>
-          <PeriodCategoryBreakdown report={privateExpenseReport} savingsMutationRows={savingsMutationRows} periodTypeLabel={periodTypeLabelLower} />
-        </>
-      ) : null}
+      {selectedView === "maanden" ? <PeriodCategoryBreakdown report={privateExpenseReport} savingsMutationRows={savingsMutationRows} periodTypeLabel={periodTypeLabelLower} /> : null}
 
       {selectedView === "begroting" ? (
       <section className="mb-8 border border-border bg-[var(--color-panel-strong)]">
@@ -371,10 +345,8 @@ function ReportActionPanel({ signals, canMutate, period, periodType, referenceWi
     <section className="mb-8" aria-labelledby="report-actions-title">
       <div className="section-head">
         <h2 id="report-actions-title">Wat verdient aandacht?</h2>
-        <p>Signalen komen alleen uit transacties en bekende patronen. Een status verandert geen financiële data.</p>
       </div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <p className={labelClass}>Deterministische controle</p>
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-3">
         <StatusBadge tone={openSignals.length ? "warning" : "success"}>{openSignals.length ? `${openSignals.length} open` : "Alles bekeken"}</StatusBadge>
       </div>
       {!canMutate ? <div className="mb-4"><ReadonlyNotice /></div> : null}
@@ -425,7 +397,6 @@ function CashflowStory({ income, expenses, savings, investments }: { income: num
     <section className="mb-8" aria-labelledby="report-story-title">
       <div className="section-head">
         <h2 id="report-story-title">In één beeld</h2>
-        <p>Wat kwam binnen en wat ging eruit, naast elkaar.</p>
       </div>
       <div className="grid grid-cols-2 gap-4 border border-border bg-[var(--color-panel-strong)] p-5 sm:grid-cols-4 md:gap-8 md:p-6">
         {rows.map((row) => (
@@ -443,18 +414,6 @@ function CashflowStory({ income, expenses, savings, investments }: { income: num
 }
 
 type ReportExplanationItem = ReturnType<typeof getReportExplanations>[number];
-type ReportNarrativeItem = ReturnType<typeof getReportNarrative>;
-
-function ReportNarrativePanel({ narrative, referenceWindow, periodTypePlural }: { narrative: ReportNarrativeItem; referenceWindow: number; periodTypePlural: string }) {
-  return (
-    <section className="border border-border bg-[var(--color-panel-strong)] p-5 md:p-6" aria-labelledby="report-narrative-title">
-      <p className={labelClass}>Regelgebaseerde uitleg</p>
-      <h2 id="report-narrative-title" className="mt-1.5 text-base font-normal text-[var(--color-text)]">{narrative.title}</h2>
-      <p className="mt-3 max-w-4xl font-[family-name:var(--font-serif-house)] text-sm leading-6 text-[var(--color-text)]">{narrative.summary}</p>
-      <p className="mt-3 text-[0.68rem] text-[var(--color-text-muted)]">Berekend uit transacties en de vorige {referenceWindow} {periodTypePlural}; er wordt geen externe AI gebruikt.</p>
-    </section>
-  );
-}
 
 function ReportExplanationPanel({ explanations }: { explanations: ReportExplanationItem[] }) {
   const visibleExplanations = explanations.slice(0, 3);

@@ -4,6 +4,7 @@ import { buildForwardPlanning } from "../src/modules/finance/forward-planning";
 import { buildScenarioComparison } from "../src/modules/finance/scenario";
 import { toScenarioCsv } from "../src/modules/finance/csv-product-contract";
 
+// Shared v3 engine: horizon until the second salary (28 Oct), low point 600 on 25 Sep.
 const planning = buildForwardPlanning({
   asOf: "2026-09-22",
   horizonDays: 90,
@@ -30,9 +31,13 @@ test("maandlast werkt reproduceerbaar door in latere maanden", () => {
 });
 
 test("inkomenswijziging past iedere toekomstige inkomensbetaling aan", () => {
-  const result = buildScenarioComparison({ planning, safeToSpend: 600, safeThrough: "2026-09-28", scenario: { type: "income_change", amount: -200, startDate: "2026-09-22", label: "Minder uren" } });
-  assert.equal(result.difference.safeToSpend, -200);
-  assert.equal(result.difference.monthEndBalance, -200);
+  // v3: a lower income only matters for safe-to-spend once it pushes a later low point down.
+  const small = buildScenarioComparison({ planning, safeToSpend: 600, safeThrough: "2026-09-28", scenario: { type: "income_change", amount: -200, startDate: "2026-09-22", label: "Minder uren" } });
+  assert.equal(small.difference.safeToSpend, 0);
+  assert.equal(small.difference.monthEndBalance, -200);
+  const result = buildScenarioComparison({ planning, safeToSpend: 600, safeThrough: "2026-09-28", scenario: { type: "income_change", amount: -1200, startDate: "2026-09-22", label: "Minder uren" } });
+  assert.equal(result.difference.safeToSpend, -100);
+  assert.equal(result.difference.monthEndBalance, -1200);
 });
 
 test("scenario-CSV bevat dezelfde bedragen en aannames als het schermmodel", () => {

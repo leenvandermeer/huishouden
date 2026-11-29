@@ -6,8 +6,12 @@ import { estimateFixedExpenseDate } from "./fixed-expense-date";
 import { detectRecurringFrequency, nextPlannedIncomeDate, normalizedSupplierKey, rollDateForward } from "./recurrence";
 import { marketCategories, marketMappingRules } from "./market-mapping";
 import type { Account, CategorizationRule, CategorizationRuleScope, Category, FixedExpense, FixedExpenseCandidate, RecurringIncome, SavingsPot, Transaction } from "./types";
-import { estimateVariableExpensesUntil, hasLimitedSpendingHistory } from "./forecast-variable-expenses";
-import { calculateForecastUncertaintyMargin, calculateSafeToSpend, compareForecastEvents, FINANCIAL_CONTRACT_VERSION, resolveForecastHorizon, STRUCTURAL_INCOME_CATEGORY_IDS } from "./financial-contract";
+import { buildHistoricalDailyRates, estimateDailyVariableRate, hasLimitedSpendingHistory } from "./forecast-variable-expenses";
+import { FINANCIAL_CONTRACT_VERSION, NON_SPENDING_CATEGORY_IDS, STRUCTURAL_INCOME_CATEGORY_IDS, type ForecastHorizonReason } from "./financial-contract";
+import { paymentAccountsBalance, projectCashflow, type CashflowProjection, type ProjectionSource } from "./cashflow-projection";
+import { notManuallyCategorizedSql } from "./category-protection";
+import { installmentLabel, limitByInstallments, parseInstallment } from "./installments";
+import { classifyOneOffTransactions, markFinancedFromSavings, type OneOffInputTransaction } from "./one-off-transactions";
 import { estimateStatus, type ForecastConfidence, type ForecastEvidenceStatus } from "./forecast-evidence";
 import type { FinanceDataset } from "./bank-import";
 import type { ReportSignalStatusRecord, ReportSignalStatusValue } from "./report-signal-status";
@@ -83,6 +87,14 @@ export interface AccountDetail {
   balanceSeries: Array<{ month: string; income: number; expenses: number; net: number; estimatedBalance: number; observationSource?: "import" | "manual"; observationDate?: string }>;
 }
 
+export interface OneOffItem {
+  label: string;
+  /** Signed: negative for an expense, positive for a credit. */
+  amount: number;
+  date: string;
+  financedFromSavings: boolean;
+}
+
 export interface DashboardSummary {
   totalBalance: number;
   paymentBalance: number;
@@ -108,6 +120,11 @@ export interface DashboardSummary {
     withdrawals: number;
     cashNet: number;
     spendableNet: number;
+    /** Part of spendableExpenses that is one-off (eenmalige grote posten). */
+    oneOffExpenses: number;
+    /** Part of income that is one-off. */
+    oneOffIncome: number;
+    oneOffItems: OneOffItem[];
   }>;
   topExpenseCategories: Array<{ categoryId?: string; label: string; amount: number }>;
   cashflowForecast: DashboardCashflowForecast;
@@ -118,17 +135,27 @@ export interface DashboardCashflowForecast {
   asOf: string;
   horizon: {
     date: string;
-    reason: "next_income" | "end_of_month";
+    reason: ForecastHorizonReason;
+    anchorIncome?: { sourceId: string; label: string };
   };
+  /** Days from the peildatum to the horizon. */
+  horizonDays: number;
   state: "planned" | "mixed" | "estimated" | "setup";
   paymentBalance: number;
+  /** Veilig te besteden: lowest point − uncertainty margin. Negative means shortfall. */
   availableToSpend: number;
+  shortfall: boolean;
+  lowPoint: { date: string; balance: number };
+  /** Bridge to the low point: paymentBalance + expectedIncome − scheduledExpenses − explicitReservations − expectedVariableExpenses − uncertaintyMargin = availableToSpend. */
+  expectedIncome: number;
   scheduledExpenses: number;
   expectedVariableExpenses: number;
   explicitReservations: number;
   uncertaintyMargin: number;
+  /** Ordinary daily spending tempo r. */
+  dailyVariableRate: number;
+  /** Extra per day on top of the ordinary tempo until the horizon; undefined on a shortfall. */
   dailyAmount?: number;
-  daysUntilIncome?: number;
   nextIncome?: {
     label: string;
     amount: number;
@@ -138,20 +165,22 @@ export interface DashboardCashflowForecast {
     confidence: ForecastConfidence;
   };
   incomeSources: IncomeForecastSource[];
-  projectedBeforeIncome: number;
-  projectedAfterIncome?: number;
   timeline: Array<{
     id: string;
     label: string;
     amount: number;
     date: string;
     type: "income" | "expense";
+    sourceType?: ProjectionSource["sourceType"];
     estimated: boolean;
     status: ForecastEvidenceStatus;
     confidence: ForecastConfidence;
     evidenceCount: number;
     sourceHref: string;
+    projectedBalance?: number;
   }>;
+  /** Projected balance per day until the horizon. */
+  days: Array<{ date: string; beforeIncome: number; end: number }>;
 }
 
 export interface IncomeForecastSource {
@@ -538,7 +567,7 @@ export async function getFinanceDatasetFromDatabase(): Promise<FinanceDataset> {
     ),
     query<CategoryRow>("select id, name, parent, kind, valid_to from categories order by valid_to nulls first, parent nulls first, name"),
     query<TransactionRow>(
-      `select id, account_id, to_char(booked_at, 'YYYY-MM-DD') as booked_at, counterparty, counter_account, description, amount, category_id, kind, internal_transfer_group, rule_applied
+      `select id, account_id, to_char(booked_at, 'YYYY-MM-DD') as booked_at, counterparty, counter_account, description, amount, category_id, kind, internal_transfer_group, rule_applied, one_off_auto, one_off_override
        from transactions
        order by booked_at desc, created_at desc`,
     ),
@@ -696,7 +725,25 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
          ), 0)::text as spendable_expenses,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'sparen'), 0)::text as savings,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
-         coalesce(sum(t.amount) filter (where t.amount > 0 and t.category_id in ('sparen', 'potje-opname', 'ontsparen')), 0)::text as withdrawals
+         coalesce(sum(t.amount) filter (where t.amount > 0 and t.category_id in ('sparen', 'potje-opname', 'ontsparen')), 0)::text as withdrawals,
+         coalesce(sum(abs(t.amount)) filter (
+           where t.amount < 0
+             and t.kind <> 'interne_overboeking'
+             and t.category_id is distinct from 'sparen'
+             and t.category_id is distinct from 'potje-opname'
+             and t.category_id is distinct from 'ontsparen'
+             and t.category_id is distinct from 'beleggen'
+             and coalesce(t.one_off_override, t.one_off_auto)
+         ), 0)::text as one_off_expenses,
+         coalesce(sum(t.amount) filter (
+           where t.amount > 0
+             and t.kind <> 'interne_overboeking'
+             and t.category_id is distinct from 'sparen'
+             and t.category_id is distinct from 'ontsparen'
+             and t.category_id is distinct from 'potje-opname'
+             and t.category_id is distinct from 'beleggen'
+             and coalesce(t.one_off_override, t.one_off_auto)
+         ), 0)::text as one_off_income
        from transactions t
        join accounts a on a.id = t.account_id
        where a.archived_at is null
@@ -738,7 +785,7 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
         [`${selectedMonth}-01`, nextMonthStart(selectedMonth)],
       )
     : Promise.resolve({ rows: [] as Array<{ category_id: string | null; category_name: string | null; amount: string }> }),
-    getDashboardCashflowForecast(paymentBalance),
+    getDashboardCashflowForecast(),
   ]);
 
   return {
@@ -763,46 +810,161 @@ export async function getDashboardSummaryFromDatabase(selectedMonthInput?: strin
   };
 }
 
-async function getDashboardCashflowForecast(paymentBalance: number): Promise<DashboardCashflowForecast> {
-  const asOf = amsterdamDateString();
-  const [plannedIncomeResult, fixedExpenseResult, incomeHistoryResult, spendingHistoryResult, ignoredIncomeResult, skippedEventResult, plannedExpenseResult] = await Promise.all([
+/** SQL predicate: the transaction is an effective one-off (override wins over the classifier). */
+export function oneOffSql(alias = "t") {
+  return `coalesce(${alias}.one_off_override, ${alias}.one_off_auto)`;
+}
+
+interface OneOffSourceRow {
+  id: string;
+  booked_on: string;
+  amount: string;
+  label: string;
+  category_id: string | null;
+  kind: Transaction["kind"];
+  internal_transfer_group: string | null;
+  account_type: Account["type"];
+  one_off_auto: boolean;
+  one_off_override: boolean | null;
+  from_savings: boolean;
+}
+
+async function loadOneOffSourceRows(whereSql = "", values: unknown[] = []) {
+  return query<OneOffSourceRow>(
+    `select t.id,
+            to_char(t.booked_at, 'YYYY-MM-DD') as booked_on,
+            t.amount::text,
+            coalesce(nullif(t.counterparty, ''), nullif(t.description, ''), '') as label,
+            t.category_id,
+            t.kind,
+            t.internal_transfer_group,
+            a.type as account_type,
+            t.one_off_auto,
+            t.one_off_override,
+            (t.amount > 0 and t.kind = 'interne_overboeking' and (
+              exists (
+                select 1 from transactions o join accounts oa on oa.id = o.account_id
+                where t.internal_transfer_group is not null and o.internal_transfer_group = t.internal_transfer_group
+                  and o.id <> t.id and oa.type = 'spaarrekening'
+              )
+              or exists (
+                select 1 from accounts sa
+                where sa.type = 'spaarrekening' and t.counter_account is not null
+                  and upper(replace(sa.iban, ' ', '')) = upper(replace(t.counter_account, ' ', ''))
+              )
+            )) as from_savings
+     from transactions t
+     join accounts a on a.id = t.account_id
+     ${whereSql}`,
+    values,
+  );
+}
+
+function toOneOffInput(row: OneOffSourceRow, fixedKeys: Set<string>): OneOffInputTransaction {
+  return {
+    id: row.id,
+    date: row.booked_on,
+    amount: Number(row.amount),
+    label: row.label,
+    categoryId: row.category_id,
+    kind: row.kind,
+    internalTransferGroup: row.internal_transfer_group,
+    accountType: row.account_type,
+    linkedToFixedExpense: fixedKeys.size > 0 && fixedKeys.has(normalizedSupplierKey(row.label)),
+    fromSavingsAccount: row.from_savings,
+    override: row.one_off_override,
+  };
+}
+
+/**
+ * Recompute `transactions.one_off_auto` for all transactions with the pure
+ * classifier. Idempotent; runs after imports, recategorisation, fixed-expense
+ * changes and on every `npm run db:migrate` (backfill on deploy).
+ */
+export async function refreshOneOffClassifications() {
+  const [rows, fixedResult] = await Promise.all([
+    loadOneOffSourceRows(),
+    query<{ supplier: string }>("select supplier from fixed_expenses where valid_to is null"),
+  ]);
+  const fixedKeys = new Set(fixedResult.rows.map((row) => normalizedSupplierKey(row.supplier)));
+  const classification = classifyOneOffTransactions(rows.rows.map((row) => toOneOffInput(row, fixedKeys)));
+  const changed = rows.rows.filter((row) => (classification.get(row.id)?.auto ?? false) !== row.one_off_auto);
+  if (changed.length) {
+    await query(
+      `update transactions t
+       set one_off_auto = v.auto
+       from unnest($1::text[], $2::boolean[]) as v(id, auto)
+       where t.id = v.id`,
+      [changed.map((row) => row.id), changed.map((row) => classification.get(row.id)?.auto ?? false)],
+    );
+  }
+  return { checked: rows.rows.length, changed: changed.length, oneOff: Array.from(classification.values()).filter((item) => item.effective).length };
+}
+
+async function refreshOneOffClassificationsSafely() {
+  try {
+    await refreshOneOffClassifications();
+  } catch (error) {
+    // Classification refines insights; a failure must never block an import or correction.
+    console.error("Eenmalige posten konden niet worden bijgewerkt", error instanceof Error ? error.message : error);
+  }
+}
+
+/** Set the user's explicit choice: true = eenmalig, false = niet eenmalig, null = automatisch. */
+export async function setTransactionOneOffOverride(transactionId: string, value: boolean | null) {
+  const result = await query("update transactions set one_off_override = $2 where id = $1", [transactionId, value]);
+  // Later classifications exclude earlier one-offs from their history, so recompute.
+  await refreshOneOffClassificationsSafely();
+  return result.rowCount ?? 0;
+}
+
+/** One-off items per month (label, amount, date, financed from savings) for Vier antwoorden. */
+async function getOneOffItemsByMonth() {
+  const [oneOffs, credits] = await Promise.all([
+    loadOneOffSourceRows(`where a.archived_at is null and coalesce(t.one_off_override, t.one_off_auto) and t.kind <> 'interne_overboeking'`),
+    loadOneOffSourceRows(`where a.archived_at is null and a.type = 'betaalrekening' and t.amount > 0 and (t.category_id in ('sparen', 'potje-opname', 'ontsparen') or t.kind = 'interne_overboeking')`),
+  ]);
+  const empty = new Set<string>();
+  const expenses = oneOffs.rows.filter((row) => Number(row.amount) < 0).map((row) => toOneOffInput(row, empty));
+  const financed = markFinancedFromSavings(expenses, credits.rows.map((row) => toOneOffInput(row, empty)));
+  const byMonth = new Map<string, OneOffItem[]>();
+  for (const row of oneOffs.rows.sort((a, b) => Math.abs(Number(b.amount)) - Math.abs(Number(a.amount)))) {
+    const month = row.booked_on.slice(0, 7);
+    byMonth.set(month, [...(byMonth.get(month) ?? []), { label: row.label || "Onbekend", amount: Number(row.amount), date: row.booked_on, financedFromSavings: financed.has(row.id) }]);
+  }
+  return byMonth;
+}
+
+export interface ForecastSourceBundle {
+  asOf: string;
+  openingBalance: number;
+  dailyVariableRate: number;
+  limitedSpendingHistory: boolean;
+  sources: ProjectionSource[];
+  skippedEventKeys: Set<string>;
+  incomeSources: IncomeForecastSource[];
+  state: DashboardCashflowForecast["state"];
+  accounts: Array<{ id: string; name: string; type: Account["type"]; balance: number }>;
+}
+
+/**
+ * The single source builder for the v3 cash-flow engine. Vandaag, Planning,
+ * Scenario and the exports all project from these sources, with the same
+ * filters against double counting: managed incomes win over inferred ones,
+ * ignored candidates and skipped occurrences are left out, one-off credits
+ * never become an income source and the spending tempo leaves out savings,
+ * investments, internal transfers and one-off expenses.
+ */
+export async function collectForecastSources(asOf = amsterdamDateString()): Promise<ForecastSourceBundle> {
+  const [accountResult, plannedIncomeResult, fixedExpenses, incomeHistoryResult, spendingHistoryResult, ignoredIncomeResult, skippedEventResult, plannedEventResult, pots, sourceAccounts] = await Promise.all([
+    query<{ id: string; name: string; type: Account["type"]; balance: string }>("select id, name, type, balance::text from accounts where archived_at is null order by name"),
     query<{ id: string; label: string; amount: string; frequency: FixedExpense["frequency"]; next_expected_on: string }>(
       `select id, label, amount::text, frequency, to_char(next_expected_on, 'YYYY-MM-DD') as next_expected_on
        from recurring_incomes
        where valid_to is null
        order by next_expected_on, amount desc`,
     ),
-    query<{
-      id: string;
-      supplier: string;
-      amount: string;
-      frequency: FixedExpense["frequency"];
-      next_due_on: string | null;
-      valid_from: string;
-      booked_dates: string[];
-    }>(
-      `select
-         f.id,
-         f.supplier,
-         f.amount::text,
-         f.frequency,
-         to_char(f.next_due_on, 'YYYY-MM-DD') as next_due_on,
-         to_char(f.valid_from, 'YYYY-MM-DD') as valid_from,
-         array(
-           select to_char(t.booked_at, 'YYYY-MM-DD')
-           from transactions t
-           where t.amount < 0
-             and t.kind <> 'interne_overboeking'
-             and regexp_replace(regexp_replace(lower(coalesce(t.counterparty, '')), '[^a-z0-9]+', '', 'g'), '(nederland)?(bv|nv)$', '')
-               = regexp_replace(regexp_replace(lower(f.supplier), '[^a-z0-9]+', '', 'g'), '(nederland)?(bv|nv)$', '')
-             and t.booked_at <= current_date
-           order by t.booked_at desc, t.created_at desc
-           limit 6
-         ) as booked_dates
-       from fixed_expenses f
-       where f.valid_to is null
-       order by f.supplier`,
-    ),
+    getFixedExpensesFromDatabase(),
     query<{ id: string; label: string; amount: string; booked_on: string; category_id: string | null }>(
       `select
          t.id,
@@ -815,54 +977,57 @@ async function getDashboardCashflowForecast(paymentBalance: number): Promise<Das
          and t.kind = 'inkomen'
          and t.category_id = any($1::text[])
          and t.internal_transfer_group is null
-         and t.booked_at >= (now() at time zone 'Europe/Amsterdam')::date - interval '40 months'
-         and t.booked_at <= (now() at time zone 'Europe/Amsterdam')::date
+         and not ${oneOffSql("t")}
+         and t.booked_at >= $2::date - interval '40 months'
+         and t.booked_at <= $2::date
        order by (t.category_id = 'salaris') desc nulls last, t.booked_at desc
        limit 160`,
-      [STRUCTURAL_INCOME_CATEGORY_IDS],
+      [STRUCTURAL_INCOME_CATEGORY_IDS, asOf],
     ),
-    query<{ historical_daily_rates: string[] }>(
+    query<{ category_id: string; booked_on: string; amount: string; one_off: boolean; first_month: string | null }>(
       `with eligible as (
          select t.* from transactions t join accounts a on a.id = t.account_id
          where a.archived_at is null and t.booked_at <= $1::date
        ), coverage as (
-         select max(first_month) as first_month from (
+         select to_char(max(first_month), 'YYYY-MM') as first_month from (
            select account_id, date_trunc('month', min(booked_at)) as first_month
            from eligible group by account_id
          ) a
-       ), actuals as (
-         select category_id, date_trunc('month', booked_at) as month, sum(abs(amount)) as actual
-         from eligible where amount < 0 and kind <> 'interne_overboeking'
-           and internal_transfer_group is null
-           and booked_at >= date_trunc('month', $1::date) - interval '6 months'
-           and booked_at < date_trunc('month', $1::date)
-         group by category_id, date_trunc('month', booked_at)
        )
-       select
-         array(
-           select (coalesce(h.actual, 0) / extract(day from m.month + interval '1 month - 1 day'))::text
-           from generate_series(date_trunc('month', $1::date) - interval '6 months',
-             date_trunc('month', $1::date) - interval '1 month', interval '1 month') as m(month)
-           cross join coverage
-           left join actuals h on h.category_id = c.id and h.month = m.month
-           where m.month > coverage.first_month
-           order by m.month
-         ) as historical_daily_rates
-       from categories c
-       where c.valid_to is null
-         and c.kind in ('variabele_uitgave', 'reservering')`,
-      [asOf],
+       select e.category_id, to_char(e.booked_at, 'YYYY-MM-DD') as booked_on, e.amount::text, ${oneOffSql("e")} as one_off, coverage.first_month
+       from coverage
+       left join eligible e
+         on e.amount < 0
+        and e.kind <> 'interne_overboeking'
+        and e.internal_transfer_group is null
+        and e.category_id is not null
+        and not (e.category_id = any($2::text[]))
+        and e.booked_at >= date_trunc('month', $1::date) - interval '6 months'
+        and e.booked_at < date_trunc('month', $1::date)`,
+      [asOf, NON_SPENDING_CATEGORY_IDS],
     ),
     query<{ suggestion_key: string }>("select suggestion_key from ignored_suggestions where suggestion_type = 'income_candidate'"),
-    query<{ event_key: string }>("select event_key from forecast_event_skips where occurrence_date >= current_date - interval '1 day'"),
-    query<{ id: string; label: string; amount: string; due_on: string }>(
-      `select id, label, amount::text, to_char(due_on, 'YYYY-MM-DD') as due_on
-       from planned_cash_events
-       where direction = 'expense' and due_on >= current_date
-       order by due_on`,
+    query<{ event_key: string }>("select event_key from forecast_event_skips where occurrence_date >= $1::date - interval '1 day'", [asOf]),
+    query<{ id: string; label: string; amount: string; direction: "income" | "expense"; due_on: string; account_name: string | null }>(
+      `select p.id, p.label, p.amount::text, p.direction, to_char(p.due_on, 'YYYY-MM-DD') as due_on, a.name as account_name
+       from planned_cash_events p
+       left join accounts a on a.id = p.account_id
+       where p.due_on >= $1::date
+       order by p.due_on, p.label`,
+      [asOf],
     ),
+    getPotsFromDatabase(),
+    getForecastSourceAccountsFromDatabase(),
   ]);
+  const variableCategoryResult = await query<{ id: string }>(
+    `select id from categories where valid_to is null and kind in ('variabele_uitgave', 'reservering') and not (id = any($1::text[]))`,
+    [NON_SPENDING_CATEGORY_IDS],
+  );
 
+  const accounts = accountResult.rows.map((row) => ({ id: row.id, name: row.name, type: row.type, balance: Number(row.balance) }));
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
+  const openingBalance = paymentAccountsBalance(accounts);
+  const accountFor = (label: string) => sourceAccounts.get(normalizedSupplierKey(label))?.accountLabel ?? "Rekening nog niet bepaald";
   const skippedEventKeys = new Set(skippedEventResult.rows.map((row) => row.event_key));
   const incomeReceivedToday = incomeHistoryResult.rows.some((row) => row.booked_on === asOf);
 
@@ -880,78 +1045,162 @@ async function getDashboardCashflowForecast(paymentBalance: number): Promise<Das
     confidence: "high" as const,
     evidenceCount: 0,
     sourceTransactionIds: [],
-  })).filter((income) => !skippedEventKeys.has(`income:${income.id}:${income.date}`));
+  }));
   const managedIncomeKeys = new Set(plannedIncomes.map((income) => normalizedSupplierKey(income.label)));
   const ignoredIncomeKeys = new Set(ignoredIncomeResult.rows.map((row) => row.suggestion_key));
   const inferredIncomes = inferRecurringIncomes(incomeHistoryResult.rows, asOf).filter(
-    (income) => !managedIncomeKeys.has(normalizedSupplierKey(income.label)) && !ignoredIncomeKeys.has(income.candidateId) && !skippedEventKeys.has(`income:${income.candidateId}:${income.date}`),
+    (income) => !managedIncomeKeys.has(normalizedSupplierKey(income.label)) && !ignoredIncomeKeys.has(income.candidateId),
   );
-  const incomeCandidates = [...plannedIncomes, ...inferredIncomes];
-  const nextIncome = [...incomeCandidates].sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount)[0];
-  const horizon = resolveForecastHorizon(asOf, nextIncome?.date);
+  const incomeSources = [...plannedIncomes, ...inferredIncomes];
 
-  const expenses: DashboardCashflowForecast["timeline"] = [
-    ...fixedExpenseResult.rows.flatMap((row) => {
-      const estimate = row.next_due_on ? undefined : estimateFixedExpenseDate(row.booked_dates, row.frequency, asOf, row.supplier);
-      const date = row.next_due_on
-        ? rollDateForward(row.next_due_on, row.frequency, asOf)
-        : estimate?.date;
-      if (!date) return [];
-      return {
-        id: row.id,
-        label: row.supplier,
-        amount: Number(row.amount),
-        date,
-        type: "expense" as const,
-        estimated: row.next_due_on == null,
-        status: row.next_due_on == null ? estimateStatus(estimate?.confidence ?? "low") : "manual" as ForecastEvidenceStatus,
-        confidence: row.next_due_on == null ? estimate?.confidence ?? "low" : "high" as ForecastConfidence,
-        evidenceCount: row.next_due_on == null ? estimate?.evidenceCount ?? 0 : 0,
-        sourceHref: `/transacties?q=${encodeURIComponent(row.supplier)}`,
-      };
-    }),
-    ...plannedExpenseResult.rows.map((row) => ({ id: `one_off_${row.id}`, label: row.label, amount: Number(row.amount), date: row.due_on, type: "expense" as const, estimated: false, status: "manual" as const, confidence: "high" as const, evidenceCount: 0, sourceHref: "/planning" })),
-  ].filter((row) => row.date <= horizon.date && !skippedEventKeys.has(`expense:${row.id}:${row.date}`));
-  const scheduledExpenses = roundMoney(expenses.reduce((sum, row) => sum + row.amount, 0));
-  const spendingRows = spendingHistoryResult.rows.map((row) => ({ historicalDailyRates: row.historical_daily_rates.map(Number) }));
-  const expectedVariableExpenses = estimateVariableExpensesUntil(spendingRows, asOf, horizon.date);
-  const daysUntilIncome = nextIncome ? daysBetween(asOf, nextIncome.date) : undefined;
-  const uncertaintyMargin = calculateForecastUncertaintyMargin({
-    estimatedExpenses: expenses.filter((expense) => expense.estimated).map((expense) => ({ amount: expense.amount, confidence: expense.confidence })),
-    expectedVariableExpenses,
-    daysUntilHorizon: daysUntilIncome,
-    incomeConfidence: nextIncome?.confidence,
-    incomeStatus: nextIncome?.status,
-    limitedSpendingHistory: hasLimitedSpendingHistory(spendingRows),
+  const firstCoveredMonth = spendingHistoryResult.rows[0]?.first_month ?? undefined;
+  const spendingRows = buildHistoricalDailyRates({
+    asOf,
+    categoryIds: variableCategoryResult.rows.map((row) => row.id),
+    firstCoveredMonth,
+    transactions: spendingHistoryResult.rows
+      .filter((row) => row.category_id && row.booked_on)
+      .map((row) => ({ categoryId: row.category_id, date: row.booked_on, amount: Number(row.amount), oneOff: row.one_off })),
   });
-  const calculation = calculateSafeToSpend({ paymentBalance, scheduledExpenses, expectedVariableExpenses, uncertaintyMargin });
-  const availableToSpend = calculation.safeToSpend;
-  const timeline: DashboardCashflowForecast["timeline"] = [
-    ...expenses,
-    ...(nextIncome ? [{ ...nextIncome, type: "income" as const, sourceHref: `/transacties?q=${encodeURIComponent(nextIncome.label)}&kind=inkomen` }] : []),
-  ].sort(compareForecastEvents);
+
+  const sources: ProjectionSource[] = [
+    ...incomeSources.map((income) => ({
+      sourceType: "income" as const,
+      sourceId: income.candidateId,
+      label: income.label,
+      amount: income.amount,
+      minimumAmount: income.minimumAmount,
+      direction: "income" as const,
+      date: income.date,
+      frequency: income.frequency,
+      estimated: income.estimated,
+      status: income.status,
+      confidence: income.confidence,
+      evidenceCount: income.evidenceCount,
+      accountLabel: accountFor(income.label),
+      sourceHref: income.estimated ? `/transacties?q=${encodeURIComponent(income.label)}&kind=inkomen` : "/vaste-lasten#income-planning",
+    })),
+    ...fixedExpenses.flatMap((expense) => {
+      const date = expense.nextDueOn ? rollDateForward(expense.nextDueOn, expense.frequency, asOf) : expense.estimatedNextDueOn;
+      if (!date) return [];
+      const estimated = !expense.nextDueOn;
+      const confidence: ForecastConfidence = estimated ? expense.dueDateConfidence ?? "low" : "high";
+      // Afgelopen termijnen stoppen: nothing after the last instalment, at most the remaining ones otherwise.
+      const limited = limitByInstallments({
+        sourceType: "expense" as const,
+        sourceId: expense.id,
+        label: expense.supplier,
+        amount: expense.amount,
+        direction: "expense" as const,
+        date,
+        frequency: expense.frequency,
+        estimated,
+        status: estimated ? estimateStatus(confidence) : "manual" as const,
+        confidence,
+        evidenceCount: expense.dueDateEvidenceCount ?? 0,
+        accountLabel: accountFor(expense.supplier),
+        sourceHref: `/transacties?q=${encodeURIComponent(expense.supplier)}`,
+      } as ProjectionSource, expense.installment);
+      return limited ? [limited] : [];
+    }),
+    ...pots.filter((pot) => (pot.monthlyReservation ?? 0) > 0).map((pot) => ({
+      sourceType: "reservation" as const,
+      sourceId: pot.id,
+      label: `Reservering ${pot.name}`,
+      amount: pot.monthlyReservation ?? 0,
+      direction: "expense" as const,
+      // Anchored on 31 January so every occurrence falls on the last day of the month.
+      date: `${asOf.slice(0, 4)}-01-31`,
+      frequency: "maandelijks" as const,
+      estimated: false,
+      status: "manual" as const,
+      confidence: "high" as const,
+      accountLabel: pot.accountId ? accountById.get(pot.accountId)?.name ?? "Spaarrekening" : "Rekening nog niet bepaald",
+      sourceHref: "/sparen",
+    })),
+    ...plannedEventResult.rows.map((event) => ({
+      sourceType: "one_off" as const,
+      sourceId: event.id,
+      label: event.label,
+      amount: Number(event.amount),
+      direction: event.direction,
+      date: event.due_on,
+      estimated: false,
+      status: "manual" as const,
+      confidence: "high" as const,
+      accountLabel: event.account_name ?? "Rekening nog niet bepaald",
+      sourceHref: "/planning",
+    })),
+  ];
 
   return {
-    calculationVersion: calculation.contractVersion,
     asOf,
-    horizon,
+    openingBalance,
+    dailyVariableRate: estimateDailyVariableRate(spendingRows),
+    limitedSpendingHistory: hasLimitedSpendingHistory(spendingRows),
+    sources,
+    skippedEventKeys,
+    incomeSources,
     state: plannedIncomes.length && inferredIncomes.length ? "mixed" : plannedIncomes.length ? "planned" : inferredIncomes.length ? "estimated" : "setup",
-    paymentBalance: roundMoney(paymentBalance),
-    availableToSpend,
-    scheduledExpenses,
-    expectedVariableExpenses,
-    explicitReservations: calculation.explicitReservations,
-    uncertaintyMargin: calculation.uncertaintyMargin,
-    dailyAmount: daysUntilIncome == null ? undefined : roundMoney(Math.max(availableToSpend, 0) / Math.max(daysUntilIncome, 1)),
-    daysUntilIncome,
+    accounts,
+  };
+}
+
+/** Vandaag and Planning share this projection: same sources, same engine, same number. */
+export function forecastFromProjection(bundle: ForecastSourceBundle, projection: CashflowProjection): DashboardCashflowForecast {
+  const withinHorizon = projection.events.filter((event) => event.date <= projection.horizon.date);
+  const timeline: DashboardCashflowForecast["timeline"] = withinHorizon.map((event) => ({
+    id: event.sourceId,
+    label: event.label,
+    amount: event.amount,
+    date: event.date,
+    type: event.direction,
+    sourceType: event.sourceType,
+    estimated: event.estimated,
+    status: event.status,
+    confidence: event.confidence,
+    evidenceCount: event.evidenceCount ?? 0,
+    sourceHref: event.sourceHref,
+    projectedBalance: event.projectedBalance,
+  }));
+  const nextIncome = withinHorizon.find((event) => event.direction === "income" && event.sourceType === "income");
+  return {
+    calculationVersion: projection.contractVersion,
+    asOf: projection.asOf,
+    horizon: { date: projection.horizon.date, reason: projection.horizon.reason, anchorIncome: projection.horizon.anchorIncome },
+    horizonDays: projection.horizonDays,
+    state: bundle.state,
+    paymentBalance: projection.openingBalance,
+    availableToSpend: projection.safeToSpend,
+    shortfall: projection.shortfall,
+    lowPoint: projection.lowPoint,
+    expectedIncome: projection.bridge.expectedIncome,
+    scheduledExpenses: projection.bridge.scheduledExpenses,
+    expectedVariableExpenses: projection.bridge.expectedVariableExpenses,
+    explicitReservations: projection.bridge.explicitReservations,
+    uncertaintyMargin: projection.bridge.uncertaintyMargin,
+    dailyVariableRate: projection.dailyVariableRate,
+    dailyAmount: projection.dailyAmount,
     nextIncome: nextIncome
       ? { label: nextIncome.label, amount: nextIncome.amount, date: nextIncome.date, estimated: nextIncome.estimated, status: nextIncome.status, confidence: nextIncome.confidence }
       : undefined,
-    incomeSources: incomeCandidates,
-    projectedBeforeIncome: availableToSpend,
-    projectedAfterIncome: nextIncome ? roundMoney(availableToSpend + nextIncome.amount) : undefined,
+    incomeSources: bundle.incomeSources,
     timeline,
+    days: projection.days.filter((day) => day.date <= projection.horizon.date),
   };
+}
+
+async function getDashboardCashflowForecast(): Promise<DashboardCashflowForecast> {
+  const bundle = await collectForecastSources();
+  const projection = projectCashflow({
+    asOf: bundle.asOf,
+    openingBalance: bundle.openingBalance,
+    dailyVariableRate: bundle.dailyVariableRate,
+    sources: bundle.sources,
+    skippedEventKeys: bundle.skippedEventKeys,
+    limitedSpendingHistory: bundle.limitedSpendingHistory,
+  });
+  return forecastFromProjection(bundle, projection);
 }
 
 export function inferRecurringIncomes(
@@ -1068,7 +1317,25 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
          ), 0)::text as spendable_expenses,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'sparen'), 0)::text as savings,
          coalesce(sum(abs(t.amount)) filter (where t.amount < 0 and t.category_id = 'beleggen'), 0)::text as investments,
-         coalesce(sum(t.amount) filter (where t.amount > 0 and t.category_id in ('sparen', 'potje-opname', 'ontsparen')), 0)::text as withdrawals
+         coalesce(sum(t.amount) filter (where t.amount > 0 and t.category_id in ('sparen', 'potje-opname', 'ontsparen')), 0)::text as withdrawals,
+         coalesce(sum(abs(t.amount)) filter (
+           where t.amount < 0
+             and t.kind <> 'interne_overboeking'
+             and t.category_id is distinct from 'sparen'
+             and t.category_id is distinct from 'potje-opname'
+             and t.category_id is distinct from 'ontsparen'
+             and t.category_id is distinct from 'beleggen'
+             and coalesce(t.one_off_override, t.one_off_auto)
+         ), 0)::text as one_off_expenses,
+         coalesce(sum(t.amount) filter (
+           where t.amount > 0
+             and t.kind <> 'interne_overboeking'
+             and t.category_id is distinct from 'sparen'
+             and t.category_id is distinct from 'ontsparen'
+             and t.category_id is distinct from 'potje-opname'
+             and t.category_id is distinct from 'beleggen'
+             and coalesce(t.one_off_override, t.one_off_auto)
+         ), 0)::text as one_off_income
        from transactions t
        join accounts a on a.id = t.account_id
        where a.archived_at is null
@@ -1116,7 +1383,9 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
   const totalBalance = roundMoney(accounts.reduce((sum, account) => sum + account.balance, 0));
   const paymentBalance = roundMoney(accounts.filter((account) => account.type === "betaalrekening").reduce((sum, account) => sum + account.balance, 0));
   const savingsBalance = roundMoney(accounts.filter((account) => account.type === "spaarrekening").reduce((sum, account) => sum + account.balance, 0));
-  const balanceSeries = buildDashboardBalanceSeries(monthlyResult.rows, totalBalance, paymentBalance, savingsBalance);
+  const oneOffItems = await getOneOffItemsByMonth();
+  const balanceSeries = buildDashboardBalanceSeries(monthlyResult.rows, totalBalance, paymentBalance, savingsBalance)
+    .map((row) => ({ ...row, oneOffItems: oneOffItems.get(row.month) ?? [] }));
 
   return {
     totalBalance,
@@ -1157,6 +1426,8 @@ export async function searchTransactionsFromDatabase(filters: TransactionSearchF
               t.kind,
               t.internal_transfer_group,
               t.rule_applied,
+              t.one_off_auto,
+              t.one_off_override,
               i.filename as source_file,
               recurrence.evidence_count,
               recurrence.average_amount,
@@ -1614,6 +1885,7 @@ export async function updateTransactionCategory(transactionId: string, categoryI
          set category_id = $1, kind = $2, rule_applied = $3
          where ${ruleMatchSql("transactions", "$4", "$5")}
            and kind <> 'interne_overboeking'
+           and ${notManuallyCategorizedSql()}
            and (
              ($2 = 'inkomen' and amount > 0)
              or ($2 <> 'inkomen' and amount < 0)
@@ -1626,6 +1898,7 @@ export async function updateTransactionCategory(transactionId: string, categoryI
     // the same unambiguous counter account (or, if absent, counterparty).
     await applyHistoricalCategoryMatches(client);
     await client.query("commit");
+    await refreshOneOffClassificationsSafely();
   } catch (error) {
     await client.query("rollback");
     throw error;
@@ -1650,6 +1923,7 @@ export async function bulkUpdateTransactionCategory(input: { categoryId: string;
          and kind <> 'interne_overboeking'`,
       [category.id, category.kind, "Bulk gecorrigeerd", transactionIds],
     );
+    await refreshOneOffClassificationsSafely();
     return result.rowCount ?? 0;
   }
 
@@ -1673,6 +1947,7 @@ export async function bulkUpdateTransactionCategory(input: { categoryId: string;
      where t.id = matched.id`,
     [...where.values, category.id, category.kind, "Bulk gecorrigeerd"],
   );
+  await refreshOneOffClassificationsSafely();
   return result.rowCount ?? 0;
 }
 
@@ -1845,6 +2120,7 @@ export async function upsertFixedExpense(input: { id?: string; supplier: string;
      do update set supplier = excluded.supplier, category_id = excluded.category_id, previous_amount = fixed_expenses.amount, amount = excluded.amount, frequency = excluded.frequency, next_due_on = excluded.next_due_on, valid_to = null`,
     [id, input.supplier, input.categoryId, input.amount, input.previousAmount ?? null, input.frequency, input.nextDueOn || null],
   );
+  await refreshOneOffClassificationsSafely();
 }
 
 export async function upsertRecurringIncome(input: { id?: string; label: string; amount: number; frequency: RecurringIncome["frequency"]; nextExpectedOn: string }) {
@@ -1887,15 +2163,18 @@ export async function classifyFixedExpenseTransactions(input: { supplier: string
          rule_applied = $3
      where amount < 0
        and kind <> 'interne_overboeking'
+       and ${notManuallyCategorizedSql()}
        and regexp_replace(regexp_replace(lower(coalesce(counterparty, '')), '[^a-z0-9]+', '', 'g'), '(nederland)?(bv|nv)$', '')
          = regexp_replace(regexp_replace(lower($4), '[^a-z0-9]+', '', 'g'), '(nederland)?(bv|nv)$', '')`,
     [category.id, category.kind, `Vaste last: ${input.supplier}`, input.supplier],
   );
+  await refreshOneOffClassificationsSafely();
   return result.rowCount ?? 0;
 }
 
 export async function archiveFixedExpense(fixedExpenseId: string) {
   await query("update fixed_expenses set valid_to = current_date where id = $1", [fixedExpenseId]);
+  await refreshOneOffClassificationsSafely();
 }
 
 export async function getPotsFromDatabase(): Promise<SavingsPot[]> {
@@ -2288,14 +2567,27 @@ export async function getFixedExpensesFromDatabase(): Promise<FixedExpense[]> {
            and t.booked_at <= current_date
          order by t.booked_at desc, t.created_at desc
          limit 6
-       ) as booked_dates
+       ) as booked_dates,
+       (
+         select t.description
+         from transactions t
+         where t.amount < 0
+           and t.kind <> 'interne_overboeking'
+           and regexp_replace(regexp_replace(lower(coalesce(t.counterparty, '')), '[^a-z0-9]+', '', 'g'), '(nederland)?(bv|nv)$', '')
+             = regexp_replace(regexp_replace(lower(f.supplier), '[^a-z0-9]+', '', 'g'), '(nederland)?(bv|nv)$', '')
+           and t.booked_at <= current_date
+         order by t.booked_at desc, t.created_at desc
+         limit 1
+       ) as latest_description
      from fixed_expenses f
      where f.valid_to is null
      order by f.supplier`,
   );
   const asOf = amsterdamDateString();
   return result.rows.map((row) => {
-    const estimate = estimateFixedExpenseDate(row.booked_dates, row.frequency, asOf, row.supplier);
+    const installment = parseInstallment(row.latest_description);
+    // A finished instalment series expects nothing until a new series starts.
+    const estimate = installment?.remaining === 0 ? undefined : estimateFixedExpenseDate(row.booked_dates, row.frequency, asOf, row.supplier);
     return {
       id: row.id,
       supplier: row.supplier,
@@ -2308,8 +2600,9 @@ export async function getFixedExpensesFromDatabase(): Promise<FixedExpense[]> {
       dueDateConfidence: estimate?.confidence,
       dueDateEvidenceCount: estimate?.evidenceCount,
       dueDateWeekendAdjusted: estimate?.weekendAdjusted,
-      dueDateReason: estimate?.reason,
+      dueDateReason: installment?.remaining === 0 ? installmentLabel(installment) : estimate?.reason,
       manualDueDateExpired: row.next_due_on != null && row.next_due_on < asOf,
+      installment,
     };
   });
 }
@@ -2414,6 +2707,7 @@ export async function getInferredRecurringIncomeCandidatesFromDatabase(): Promis
          and t.kind = 'inkomen'
          and t.category_id = any($1::text[])
          and t.internal_transfer_group is null
+         and not ${oneOffSql("t")}
          and t.booked_at >= (now() at time zone 'Europe/Amsterdam')::date - interval '40 months'
          and t.booked_at <= (now() at time zone 'Europe/Amsterdam')::date
        order by t.booked_at desc
@@ -2456,6 +2750,7 @@ export async function getFixedExpenseCandidatesFromDatabase(): Promise<FixedExpe
        join categories c on c.id = t.category_id
        where t.amount < 0
          and t.kind <> 'interne_overboeking'
+         and not ${oneOffSql("t")}
      ),
      recurring as (
        select
@@ -2773,6 +3068,7 @@ export async function importBankDataset(dataset: FinanceDataset): Promise<Import
     await refreshManualAccountBalances(client);
 
     await client.query("commit");
+    await refreshOneOffClassificationsSafely();
     return {
       importId,
       filename: dataset.importInfo.filename,
@@ -2886,6 +3182,7 @@ export async function undoImport(importId: string) {
     await refreshManualAccountBalances(client);
 
     await client.query("commit");
+    await refreshOneOffClassificationsSafely();
     return {
       importId,
       filename: importRow.filename,
@@ -2971,6 +3268,20 @@ export async function saveCategorizationRule(input: { id?: string; pattern: stri
      on conflict (id) do update set pattern = excluded.pattern, match_scope = excluded.match_scope, category_id = excluded.category_id, kind = excluded.kind, active = true`,
     [id, pattern, matchScope, category.id, category.kind],
   );
+  // A rule the user creates may re-categorise existing transactions, except manually chosen ones.
+  if (pattern && category.kind !== "interne_overboeking") {
+    const result = await query(
+      `update transactions
+       set category_id = $1, kind = $2, rule_applied = $3
+       where ${ruleMatchSql("transactions", "$4", "$5")}
+         and kind <> 'interne_overboeking'
+         and internal_transfer_group is null
+         and ${notManuallyCategorizedSql()}
+         and (($2 = 'inkomen' and amount > 0) or ($2 <> 'inkomen' and amount < 0))`,
+      [category.id, category.kind, `Regel: ${pattern}`, pattern, matchScope],
+    );
+    if (result.rowCount) await refreshOneOffClassificationsSafely();
+  }
 }
 
 export async function archiveCategorizationRule(ruleId: string) {
@@ -2994,6 +3305,7 @@ export async function applyAllCategorizationRules() {
     await classifyKnownNamedInternalTransfers(client);
     await reclassifyUnbalancedInternalBankCosts(client);
     await client.query("commit");
+    await refreshOneOffClassificationsSafely();
     return updated + historicallyMatched;
   } catch (error) {
     await client.query("rollback");
@@ -3068,6 +3380,7 @@ export async function repairInternalTransfers() {
     const namedFallbackUpdated = await classifyKnownNamedInternalTransfers(client);
     const reclassified = await reclassifyUnbalancedInternalBankCosts(client);
     await client.query("commit");
+    await refreshOneOffClassificationsSafely();
     return updated + namedUpdated + namedFallbackUpdated + reclassified;
   } catch (error) {
     await client.query("rollback");
@@ -3093,6 +3406,7 @@ async function applyActiveRules(client: PoolClient) {
            ($2 = 'inkomen' and amount > 0)
            or ($2 <> 'inkomen' and amount < 0)
          )
+         and ${notManuallyCategorizedSql()}
          and ${ruleMatchSql("transactions", "$4", "$5")}`,
       [rule.category_id, rule.kind, `Regel: ${rule.pattern}`, rule.pattern, rule.match_scope],
     );
@@ -3113,6 +3427,7 @@ async function applyHistoricalCategoryMatches(client: PoolClient) {
        where t.category_id is null
          and t.kind <> 'interne_overboeking'
          and t.internal_transfer_group is null
+         and ${notManuallyCategorizedSql("t")}
      ), matched_history as (
        select
          target.id,
@@ -3172,7 +3487,8 @@ async function applyHistoricalCategoryMatches(client: PoolClient) {
          kind = unambiguous.kind,
          rule_applied = 'Historische match: ' || unambiguous.match_source
      from unambiguous
-     where target_transaction.id = unambiguous.id`,
+     where target_transaction.id = unambiguous.id
+       and ${notManuallyCategorizedSql("target_transaction")}`,
   );
   return result.rowCount ?? 0;
 }
@@ -3195,6 +3511,9 @@ async function reconcileInternalTransfers(client: PoolClient) {
        join accounts a2 on a2.id = t2.account_id and a2.own_account = true and a2.archived_at is null
        where a1.excluded_from_import = false
          and a2.excluded_from_import = false
+         -- A manually categorised side is never linked: it stays as the user set it.
+         and ${notManuallyCategorizedSql("t1")}
+         and ${notManuallyCategorizedSql("t2")}
      ),
      candidate_transactions as (
        select t.id,
@@ -3300,6 +3619,7 @@ async function reconcileNamedInternalTransfers(client: PoolClient) {
        where t.internal_transfer_group is null
          and t.category_id is null
          and coalesce(t.counter_account, '') = ''
+         and ${notManuallyCategorizedSql("t")}
      ),
      normalized as (
        select *,
@@ -3427,6 +3747,7 @@ async function classifyKnownNamedInternalTransfers(client: PoolClient) {
        where t.internal_transfer_group is null
          and t.category_id is null
          and coalesce(t.counter_account, '') = ''
+         and ${notManuallyCategorizedSql("t")}
      ),
      marked as (
        update transactions t
@@ -3465,11 +3786,12 @@ async function resetOrphanedInternalTransfers(client: PoolClient) {
           or abs(coalesce(sum(amount), 0)) >= 0.005
      ),
      reset as (
+       -- Only the link is removed for manually categorised rows; their category, kind and origin stay (see orphanedTransferReset).
        update transactions t
-       set category_id = null,
-           kind = case when t.amount > 0 then 'inkomen' else 'variabele_uitgave' end,
+       set category_id = case when ${notManuallyCategorizedSql("t")} then null else t.category_id end,
+           kind = case when ${notManuallyCategorizedSql("t")} then (case when t.amount > 0 then 'inkomen' else 'variabele_uitgave' end) else t.kind end,
            internal_transfer_group = null,
-           rule_applied = null
+           rule_applied = case when ${notManuallyCategorizedSql("t")} then null else t.rule_applied end
        from orphaned
        where t.internal_transfer_group = orphaned.internal_transfer_group
        returning t.id
@@ -3546,6 +3868,8 @@ interface DashboardMonthlyRow {
   savings: string;
   investments: string;
   withdrawals: string;
+  one_off_expenses?: string;
+  one_off_income?: string;
 }
 
 interface DashboardCategoryInsightRow {
@@ -3630,6 +3954,8 @@ interface TransactionRow {
   suggested_category_id?: string | null;
   suggestion_score?: number | string | null;
   suggestion_reason?: string | null;
+  one_off_auto?: boolean | null;
+  one_off_override?: boolean | null;
 }
 
 interface ImportRow {
@@ -3672,6 +3998,7 @@ interface FixedExpenseRow {
   frequency: FixedExpense["frequency"];
   next_due_on: string | null;
   booked_dates: string[];
+  latest_description?: string | null;
 }
 
 interface RecurringIncomeRow {
@@ -3797,6 +4124,9 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
       withdrawals: 0,
       cashNet: 0,
       spendableNet: 0,
+      oneOffExpenses: 0,
+      oneOffIncome: 0,
+      oneOffItems: [],
       paymentDelta: 0,
       savingsDelta: 0,
     };
@@ -3809,6 +4139,8 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
     month.savings += Number(row.savings);
     month.investments += Number(row.investments);
     month.withdrawals += Number(row.withdrawals);
+    month.oneOffExpenses += Number(row.one_off_expenses ?? 0);
+    month.oneOffIncome += Number(row.one_off_income ?? 0);
     month.cashNet = month.income - month.expenses;
     month.spendableNet = getSpendableNet({
       income: month.income,
@@ -3841,6 +4173,8 @@ function buildDashboardBalanceSeries(rows: DashboardMonthlyRow[], currentTotal: 
       savings: roundMoney(row.savings),
       investments: roundMoney(row.investments),
       withdrawals: roundMoney(row.withdrawals),
+      oneOffExpenses: roundMoney(row.oneOffExpenses),
+      oneOffIncome: roundMoney(row.oneOffIncome),
       cashNet: roundMoney(row.cashNet),
       spendableNet: roundMoney(row.spendableNet),
     }));
@@ -3895,6 +4229,8 @@ function mapTransaction(row: TransactionRow): Transaction {
     suggestedCategoryId: row.suggested_category_id ?? undefined,
     categorySuggestionScore: row.suggestion_score == null ? undefined : Number(row.suggestion_score),
     categorySuggestionReason: row.suggestion_reason ?? undefined,
+    oneOff: row.one_off_override ?? row.one_off_auto ?? undefined,
+    oneOffOverride: row.one_off_override ?? undefined,
   };
 }
 

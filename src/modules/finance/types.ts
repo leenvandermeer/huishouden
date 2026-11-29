@@ -59,6 +59,10 @@ export interface Transaction {
   suggestedCategoryId?: string;
   categorySuggestionScore?: number;
   categorySuggestionReason?: string;
+  /** Effective one-off flag: coalesce(override, automatic classification). */
+  oneOff?: boolean;
+  /** Explicit user choice; undefined means automatic. */
+  oneOffOverride?: boolean;
 }
 
 export interface SavingsPot {
@@ -89,6 +93,8 @@ export interface FixedExpense {
   dueDateWeekendAdjusted?: boolean;
   dueDateReason?: string;
   manualDueDateExpired?: boolean;
+  /** Parsed from "termijn N van M" in the latest matching transaction. */
+  installment?: { number: number; total: number; remaining: number };
 }
 
 export interface RecurringIncome {

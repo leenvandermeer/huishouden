@@ -3,7 +3,6 @@ import { noStoreRedirect, noStoreResponse } from "@/lib/http/security";
 import { getCurrentUser } from "@/modules/auth/service";
 import { toScenarioCsv } from "@/modules/finance/csv-product-contract";
 import { getForwardPlanningFromDatabase } from "@/modules/finance/forward-planning-service";
-import { getDashboardSummaryFromDatabase } from "@/modules/finance/repository";
 import { buildScenarioComparison, type ScenarioType } from "@/modules/finance/scenario";
 
 export async function GET(request: Request) {
@@ -11,11 +10,11 @@ export async function GET(request: Request) {
   if (!user) return noStoreRedirect(appUrl("/inloggen", request));
   if (user.role === "readonly") return noStoreResponse("Alleen eigenaar of beheerder mag exporteren.", { status: 403 });
   const url = new URL(request.url);
-  const [planning, dashboard] = await Promise.all([getForwardPlanningFromDatabase(90), getDashboardSummaryFromDatabase()]);
+  const planning = await getForwardPlanningFromDatabase(90);
   const comparison = buildScenarioComparison({
     planning: planning.model,
-    safeToSpend: dashboard.cashflowForecast.availableToSpend,
-    safeThrough: dashboard.cashflowForecast.horizon.date,
+    safeToSpend: planning.model.safeToSpend,
+    safeThrough: planning.model.horizon.date,
     scenario: {
       type: parseType(url.searchParams.get("type")),
       amount: parseAmount(url.searchParams.get("amount")),

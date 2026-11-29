@@ -14,13 +14,19 @@ import {
 test("veilig te besteden reconcileert tot op de cent", () => {
   const result = calculateSafeToSpend({
     paymentBalance: 684.74,
+    expectedIncome: 0,
     scheduledExpenses: 110.09,
     expectedVariableExpenses: 178,
+    lowPointDate: "2026-09-24",
   });
 
   assert.equal(result.contractVersion, FINANCIAL_CONTRACT_VERSION);
+  assert.equal(FINANCIAL_CONTRACT_VERSION, "3.0.0");
   assert.equal(result.safeToSpend, 396.65);
-  assert.equal(result.paymentBalance - result.scheduledExpenses - result.expectedVariableExpenses - result.explicitReservations - result.uncertaintyMargin, result.safeToSpend);
+  assert.deepEqual(result.lowPoint, { date: "2026-09-24", balance: 396.65 });
+  const bridge = result.bridge;
+  assert.equal(Math.round((bridge.paymentBalance + bridge.expectedIncome - bridge.scheduledExpenses - bridge.explicitReservations - bridge.expectedVariableExpenses - bridge.uncertaintyMargin) * 100) / 100, result.safeToSpend);
+  assert.equal(result.shortfall, false);
 });
 
 test("onzekerheidsbuffer dekt onzekere vaste lasten en een mogelijke latere inkomensdag", () => {
@@ -41,15 +47,18 @@ test("betalingen gaan op dezelfde dag vóór inkomen", () => {
   assert.equal(events[0]?.type, "expense");
 });
 
-test("aftrekposten kunnen de veilige ruimte negatief maken maar nooit zelf negatief zijn", () => {
+test("aftrekposten kunnen de veilige ruimte negatief maken maar nooit zelf negatief zijn; negatief is een tekort", () => {
   const result = calculateSafeToSpend({ paymentBalance: 50, scheduledExpenses: 80, expectedVariableExpenses: -10, explicitReservations: 5 });
-  assert.equal(result.expectedVariableExpenses, 0);
+  assert.equal(result.bridge.expectedVariableExpenses, 0);
   assert.equal(result.safeToSpend, -35);
+  assert.equal(result.shortfall, true);
 });
 
-test("horizon is volgend inkomen of anders het einde van de maand", () => {
-  assert.deepEqual(resolveForecastHorizon("2026-09-21", "2026-09-24"), { date: "2026-09-24", reason: "next_income" });
-  assert.deepEqual(resolveForecastHorizon("2024-02-20"), { date: "2024-02-29", reason: "end_of_month" });
+test("horizon loopt tot het tweede ankerinkomen, minimaal 31 en maximaal 62 dagen", () => {
+  assert.deepEqual(resolveForecastHorizon("2026-11-29", "2027-01-24"), { date: "2027-01-24", reason: "income_cycle" });
+  assert.deepEqual(resolveForecastHorizon("2026-11-29", "2026-12-10"), { date: "2026-12-30", reason: "minimum_days" });
+  assert.deepEqual(resolveForecastHorizon("2026-11-29", "2027-12-01"), { date: "2027-01-30", reason: "income_cycle" });
+  assert.deepEqual(resolveForecastHorizon("2024-02-20"), { date: "2024-03-22", reason: "no_income" });
 });
 
 test("categoriecontract houdt inkomen, sparen en beleggen uit elkaar", () => {

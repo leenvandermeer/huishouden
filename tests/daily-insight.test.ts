@@ -10,19 +10,25 @@ const categories: Category[] = [
 ];
 
 const forecast: DashboardCashflowForecast = {
-  calculationVersion: "2.0.0",
+  calculationVersion: "3.0.0",
   asOf: "2026-09-20",
-  horizon: { date: "2026-09-30", reason: "end_of_month" },
+  horizon: { date: "2026-10-21", reason: "minimum_days" },
+  horizonDays: 31,
   state: "planned",
   paymentBalance: 1000,
   availableToSpend: 500,
+  shortfall: false,
+  lowPoint: { date: "2026-09-30", balance: 500 },
+  expectedIncome: 0,
   scheduledExpenses: 300,
   expectedVariableExpenses: 200,
   explicitReservations: 0,
   uncertaintyMargin: 0,
+  dailyVariableRate: 20,
+  dailyAmount: 16.13,
   incomeSources: [],
-  projectedBeforeIncome: 500,
   timeline: [],
+  days: [],
 };
 
 const today = new Date("2026-09-15T10:00:00Z");
@@ -79,10 +85,11 @@ test("een tekort krijgt voorrang op een snel uitgaventempo", () => {
     transactions: [...history, expense("s", "2026-09-05", 400)],
     categories,
     month: "2026-09",
-    forecast: { ...forecast, availableToSpend: -125 },
+    forecast: { ...forecast, availableToSpend: -125, shortfall: true, dailyAmount: undefined },
     reviewCount: 0,
     today,
   });
   assert.match(insight.title, /€\s?125/);
+  assert.match(insight.title, /tekort vóór 30 september/);
   assert.equal(insight.href, "/planning");
 });

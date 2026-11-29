@@ -18,7 +18,7 @@ export async function GET(request: Request) {
     label: event.label,
     amount: event.direction === "income" ? event.amount : -event.amount,
     direction: event.direction === "income" ? "inkomen" as const : "uitgave" as const,
-    frequency: event.frequency ?? "eenmalig" as const,
+    frequency: event.sourceType === "variable" ? "wekelijks" as const : event.frequency ?? "eenmalig" as const,
     status: FORECAST_STATUS_LABELS[event.status],
     confidence: event.confidence,
     estimated: event.estimated,

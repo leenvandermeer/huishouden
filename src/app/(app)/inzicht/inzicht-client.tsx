@@ -19,7 +19,7 @@ import type { BalanceForecastData } from "@/modules/finance/balance-forecast";
 import type { FinancialHealthData } from "@/modules/finance/health-score";
 import type { DashboardInsight } from "@/modules/finance/repository";
 import type { FixedExpense } from "@/modules/finance/types";
-import { moneyFlowLabels, resultLabel, resultStatus } from "@/modules/finance/ux-labels";
+import { resultLabel, resultStatus } from "@/modules/finance/ux-labels";
 import { getExpenseCategoryBenchmark, getExpenseCategoryRows, getExpenseCategoryTrend } from "@/modules/finance/insight-category-series";
 import { buildDecisionInsights } from "@/modules/finance/decision-insights";
 
@@ -48,8 +48,6 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
   const categoryBenchmark = useMemo(() => getExpenseCategoryBenchmark(insight.categorySeries, selectedRow?.month), [insight.categorySeries, selectedRow?.month]);
   const monthLabel = selectedRow ? formatMonthLabel(selectedRow.month) : "Geen maand";
   const netAfterNormalExpenses = selectedRow ? selectedRow.income + selectedRow.withdrawals - selectedRow.spendableExpenses : 0;
-  const savingsShare = selectedRow && selectedRow.income > 0 ? Math.round(((selectedRow.savings + selectedRow.investments) / selectedRow.income) * 100) : 0;
-  const topOutlier = categoryBenchmark[0];
   const yearRows = useMemo(() => buildYearRows(insight.balanceSeries, insight.categorySeries, year), [insight.balanceSeries, insight.categorySeries, year]);
   const fixedMonthlyTotal = fixedExpenses.reduce((sum, expense) => sum + monthlyFixedAmount(expense), 0);
   const decisionInsights = useMemo(() => buildDecisionInsights({ rows: insight.balanceSeries, selectedMonth: selectedRow?.month, safeToSpend, lowestBalance, fixedMonthlyTotal }), [insight.balanceSeries, selectedRow?.month, safeToSpend, lowestBalance, fixedMonthlyTotal]);
@@ -77,9 +75,7 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
   return (
     <>
       <PageHeader
-        eyebrow="Rapporten"
         title="Rapporten"
-        description={`Bekijk ${monthLabel}, ontwikkelingen door de tijd en wat je kunt verwachten.`}
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
             <StatusBadge tone={spendableNet >= 0 ? "success" : "warning"}>{resultStatus(spendableNet)}</StatusBadge>
@@ -102,104 +98,76 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
 
       <ReportNavigation active={activeReport} onSelect={selectReport} />
 
-      <section className="mb-10" aria-labelledby="decision-insights-title">
-        <div className="section-head">
-          <h2 id="decision-insights-title">Vier antwoorden</h2>
-          <p>Wat ertoe doet voor je volgende beslissing. Alle bedragen gebruiken hetzelfde rekencontract.</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {decisionInsights.map((item) => (
-            <article key={item.id} className={`flex flex-col border border-border bg-[var(--color-panel-strong)] p-5 ${item.tone === "attention" ? "border-t-2 border-t-[var(--color-warning)]" : item.tone === "positive" ? "border-t-2 border-t-[var(--color-success)]" : ""}`}>
-              <p className={`${labelClass} flex items-center gap-2`}>
-                {item.tone !== "neutral" ? <span aria-hidden="true" className="h-1.5 w-1.5" style={{ backgroundColor: item.tone === "attention" ? "var(--color-warning)" : "var(--color-success)" }} /> : null}
-                {item.tone === "attention" ? "Let op" : item.tone === "positive" ? "Op koers" : "Ter info"}
-              </p>
-              <h3 className="mt-3 text-base font-normal leading-6 text-[var(--color-text)]">{item.question}</h3>
-              <p className="mt-2 flex-1 text-sm leading-6 text-[var(--color-text-muted)]">{item.conclusion}</p>
-              <Link href={item.href} className="mt-4 inline-flex items-center gap-1 text-[0.68rem] uppercase tracking-[0.18em] text-[var(--color-text)] hover:underline">{item.action} <ArrowRight aria-hidden="true" size={13} /></Link>
-            </article>
-          ))}
-        </div>
-      </section>
-
       {activeReport === "overview" ? (
-        <section id="overzicht" className="mb-10">
-          <div className="section-head">
-            <h2>Deze maand in één beeld</h2>
-            <p>Hoe het geld van {monthLabel} binnenkwam en weer uitging.</p>
-          </div>
-          {selectedRow ? (
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.7fr)_minmax(18rem,0.75fr)]">
-              <section className={cardClass}>
-                <CardHead label="Geldstroom" title={`Geld in ${monthLabel}`} aside={<StatusBadge tone={selectedRow.spendableNet >= 0 ? "success" : "warning"}>{formatSignedCurrency(selectedRow.spendableNet)}</StatusBadge>} />
-                <CashflowWaterfall row={selectedRow} />
-              </section>
-              <section className={cardClass}>
-                <CardHead label="Maanddruk" title="Uitgaven en inkomen" aside={<StatusBadge tone={selectedRow.spendableNet >= 0 ? "success" : "warning"}>{selectedRow.spendableNet >= 0 ? "ruimte" : "druk"}</StatusBadge>} />
-                <MonthPressureGauge row={selectedRow} />
-              </section>
-              <section className={cardClass}>
-                <CardHead label="Top 5" title="Grootste uitgaven" />
-                <SpendingDonut rows={selectedCategories.slice(0, 5)} month={selectedRow.month} />
-              </section>
+        <>
+          <section className="mb-10" aria-labelledby="decision-insights-title">
+            <div className="section-head">
+              <h2 id="decision-insights-title">Vier antwoorden</h2>
             </div>
-          ) : null}
-        </section>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              {decisionInsights.map((item) => (
+                <article key={item.id} className={`flex flex-col border border-border bg-[var(--color-panel-strong)] p-5 ${item.tone === "attention" ? "border-t-2 border-t-[var(--color-warning)]" : item.tone === "positive" ? "border-t-2 border-t-[var(--color-success)]" : ""}`}>
+                  <p className={`${labelClass} flex items-center gap-2`}>
+                    {item.tone !== "neutral" ? <span aria-hidden="true" className="h-1.5 w-1.5" style={{ backgroundColor: item.tone === "attention" ? "var(--color-warning)" : "var(--color-success)" }} /> : null}
+                    {item.tone === "attention" ? "Let op" : item.tone === "positive" ? "Op koers" : "Ter info"}
+                  </p>
+                  <h3 className="mt-3 text-base font-normal leading-6 text-[var(--color-text)]">{item.question}</h3>
+                  <p className="mt-2 flex-1 text-sm leading-6 text-[var(--color-text-muted)]">{item.conclusion}</p>
+                  <Link href={item.href} className="mt-4 inline-flex items-center gap-1 text-[0.68rem] uppercase tracking-[0.18em] text-[var(--color-text)] hover:underline">{item.action} <ArrowRight aria-hidden="true" size={13} /></Link>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          <section id="overzicht" className="mb-10">
+            <div className="section-head">
+              <h2>Deze maand in één beeld</h2>
+            </div>
+            {selectedRow ? (
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.7fr)_minmax(18rem,0.75fr)]">
+                <section className={cardClass}>
+                  <CardHead label="Geldstroom" title={`Geld in ${monthLabel}`} aside={<StatusBadge tone={selectedRow.spendableNet >= 0 ? "success" : "warning"}>{formatSignedCurrency(selectedRow.spendableNet)}</StatusBadge>} />
+                  <CashflowWaterfall row={selectedRow} />
+                </section>
+                <section className={cardClass}>
+                  <CardHead label="Maanddruk" title="Uitgaven en inkomen" aside={<StatusBadge tone={selectedRow.spendableNet >= 0 ? "success" : "warning"}>{selectedRow.spendableNet >= 0 ? "ruimte" : "druk"}</StatusBadge>} />
+                  <MonthPressureGauge row={selectedRow} />
+                </section>
+                <section className={cardClass}>
+                  <CardHead label="Top 5" title="Grootste uitgaven" />
+                  <SpendingDonut rows={selectedCategories.slice(0, 5)} month={selectedRow.month} />
+                </section>
+              </div>
+            ) : null}
+          </section>
+        </>
       ) : null}
 
       {activeReport === "trends" ? (
         <section id="trends" className="mb-10">
-          <div className="section-head">
-            <h2>Wat verandert er?</h2>
-            <p>Vergelijk maanden en ontdek welke uitgaven opvallen.</p>
-          </div>
-
-          <div className="mb-4 grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
-            <section className={cardClass}>
-              <CardHead
-                label="Koers"
-                title="Blijft je financiële ruimte op koers?"
-                description={`${decisionInsights[0]?.conclusion ?? ""} Kies een maand voor de details.`}
-                aside={
-                  <div className="flex flex-wrap gap-1.5">
-                    {[3, 6, 12].map((months) => (
-                      <Button key={months} size="sm" variant={visibleMonths === months ? "primary" : "secondary"} onClick={() => setVisibleMonths(months as 3 | 6 | 12)}>{months} mnd</Button>
-                    ))}
-                    <Button size="sm" variant={visibleMonths === "all" ? "primary" : "secondary"} onClick={() => setVisibleMonths("all")}>Alles</Button>
-                  </div>
-                }
-              />
-              <BalanceAndResultChart rows={visibleRows} selectedMonth={selectedRow?.month} onSelect={setSelectedMonth} />
-            </section>
-
-            <section className={cardClass}>
-              <CardHead label={monthLabel} title="Deze maand" aside={<StatusBadge tone={savingsShare >= 10 ? "success" : "info"}>{savingsShare}% naar spaar/beleggen</StatusBadge>} />
-              <div className="border-t border-border">
-                <FlowRow label={moneyFlowLabels.income} value={selectedRow?.income ?? 0} tone="positive" />
-                <FlowRow label={moneyFlowLabels.savingsOut} value={selectedRow?.withdrawals ?? 0} tone="positive" />
-                <FlowRow label={moneyFlowLabels.expenses} value={selectedRow?.spendableExpenses ?? 0} />
-                <FlowRow label={moneyFlowLabels.savingsIn} value={selectedRow?.savings ?? 0} />
-                <FlowRow label={moneyFlowLabels.investmentsIn} value={selectedRow?.investments ?? 0} />
-              </div>
-              <div className="mt-5">
-                <p className={labelClass}>Kort uitgelegd</p>
-                <p className="mt-2 font-[family-name:var(--font-serif-house)] text-sm leading-6 text-[var(--color-text-muted)]">
-                  {selectedRow && selectedRow.spendableNet >= 0
-                    ? `Deze maand bleef ${formatCurrency(selectedRow.spendableNet)} over na gewone uitgaven, sparen en beleggen.`
-                    : `Deze maand ging er ${formatCurrency(Math.abs(selectedRow?.spendableNet ?? 0))} meer uit dan er beschikbaar was.`}
-                  {topOutlier ? ` Grootste afwijking: ${topOutlier.label} (${formatSignedCurrency(topOutlier.delta)} t.o.v. recente maanden).` : ""}
-                </p>
-              </div>
-            </section>
-          </div>
+          <section className={`${cardClass} mb-4`}>
+            <CardHead
+              label="Koers"
+              title="Blijft je financiële ruimte op koers?"
+              aside={
+                <div className="flex flex-wrap gap-1.5">
+                  {[3, 6, 12].map((months) => (
+                    <Button key={months} size="sm" variant={visibleMonths === months ? "primary" : "secondary"} onClick={() => setVisibleMonths(months as 3 | 6 | 12)}>{months} mnd</Button>
+                  ))}
+                  <Button size="sm" variant={visibleMonths === "all" ? "primary" : "secondary"} onClick={() => setVisibleMonths("all")}>Alles</Button>
+                </div>
+              }
+            />
+            <BalanceAndResultChart rows={visibleRows} selectedMonth={selectedRow?.month} onSelect={setSelectedMonth} />
+          </section>
 
           <section className={`${cardClass} mb-4`}>
-            <CardHead label="Afwijkingen" title="Welke uitgaven wijken af?" description="Bedrag deze maand tegenover het gemiddelde van de vorige maanden." />
+            <CardHead label="Afwijkingen" title="Welke uitgaven wijken af?" />
             <CategoryBenchmark rows={categoryBenchmark} month={selectedRow?.month} />
           </section>
 
           <section className={cardClass}>
-            <CardHead label="12 maanden" title="Welke uitgaven veranderen structureel?" description="Volg je grootste categorieën over 12 maanden. Klik via de categorieverschillen door naar de brontransacties." />
+            <CardHead label="12 maanden" title="Welke uitgaven veranderen structureel?" />
             <CategoryTrendChart rows={insight.categorySeries} months={insight.balanceSeries.slice(-12).map((row) => row.month)} />
           </section>
         </section>
@@ -207,15 +175,9 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
 
       {activeReport === "year" ? (
         <section id="jaar" className="mb-10">
-          <div className="section-head">
-            <h2>Heel {year} naast elkaar</h2>
-            <p>Bekijk iedere maand en het totaal van het jaar.</p>
-          </div>
           <section className={cardClass}>
             <CardHead
-              label={`${yearRows.months.length} maanden`}
               title={`Het jaar ${year}`}
-              description="Bedragen per maand en het totaal van het jaar."
               aside={
                 <Button size="sm" variant="secondary" onClick={() => downloadYearCsv(yearRows, year)}>
                   <Download aria-hidden="true" size={14} />
@@ -230,25 +192,14 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
 
       {activeReport === "forecast" ? (
         <section id="verwachting" className="mb-10">
-          <div className="section-head">
-            <h2>Wat komt eraan?</h2>
-            <p>Een vooruitblik op basis van je vaste lasten, buffer en recente maanden.</p>
-          </div>
-
-          <div className="mb-4 grid gap-4 xl:grid-cols-2">
-            <FixedCostDashboard fixedExpenses={fixedExpenses} monthlyTotal={fixedMonthlyTotal} selectedRow={selectedRow} />
-            <BufferDashboard selectedRow={selectedRow} insight={insight} health={health} />
-          </div>
-
           <section className={cardClass}>
             <CardHead
               label="Saldoraming"
               title="Waar kan je saldo over zes maanden uitkomen?"
-              description={forecast.forecast.length ? `Op basis van afgeronde maanden: ${forecast.method === "median" ? "mediaan" : "gemiddeld"} ${formatSignedCurrency(forecast.avgMonthlyNet)} per maand, raming einde maand ${formatCurrency(forecast.forecastEnd)}. Het restant van deze maand telt naar tijd mee. De spreiding is indicatief en biedt geen kansgarantie.` : "Er zijn minimaal drie afgeronde kalendermaanden nodig voor een saldoraming."}
               aside={<StatusBadge tone={health.bufferStatus === "critical" ? "warning" : health.bufferStatus === "warning" ? "info" : "success"}>{health.label}</StatusBadge>}
             />
+            {!forecast.forecast.length ? <p className="mb-4 text-xs leading-5 text-[var(--color-text-muted)]">Er zijn minimaal drie afgeronde kalendermaanden nodig voor een saldoraming.</p> : null}
             {forecast.dataWarnings.length > 0 ? <div className="mb-4 border border-border border-l-2 border-l-[var(--color-warning)] p-3 text-xs leading-5 text-[var(--color-text)]">{forecast.dataWarnings.map((warning) => <p key={warning}>{warning}</p>)}</div> : null}
-            <p className="mb-3 text-xs leading-5 text-[var(--color-text-muted)]">Historische saldi zijn teruggerekend uit de huidige standen. {forecast.validation.folds > 0 ? `Getoetst op ${forecast.validation.folds} historische maandstappen; gemiddelde absolute fout ${formatCurrency((forecast.method === "median" ? forecast.validation.medianAbsoluteError : forecast.validation.meanAbsoluteError) ?? 0)}. Dit bewijst geen nauwkeurigheid voor de komende zes maanden.` : "Nog onvoldoende historie om de voorspellingsfout te toetsen."}</p>
             <ForecastChart forecast={forecast} />
           </section>
         </section>
@@ -257,13 +208,12 @@ export function InzichtClient({ health, forecast, insight, fixedExpenses, year, 
   );
 }
 
-function CardHead({ label, title, description, aside }: { label?: string; title: string; description?: string; aside?: ReactNode }) {
+function CardHead({ label, title, aside }: { label?: string; title: string; aside?: ReactNode }) {
   return (
     <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         {label ? <p className={labelClass}>{label}</p> : null}
         <h3 className="mt-1.5 text-base font-normal leading-6 text-[var(--color-text)]">{title}</h3>
-        {description ? <p className="mt-1 max-w-3xl text-xs leading-5 text-[var(--color-text-muted)]">{description}</p> : null}
       </div>
       {aside}
     </div>
@@ -546,41 +496,6 @@ function YearMatrix({ rows, months }: { rows: YearMatrixRow[]; months: string[] 
   );
 }
 
-function FixedCostDashboard({ fixedExpenses, monthlyTotal, selectedRow }: { fixedExpenses: FixedExpense[]; monthlyTotal: number; selectedRow?: BalanceRow }) {
-  const ratio = selectedRow && selectedRow.income > 0 ? Math.round((monthlyTotal / selectedRow.income) * 100) : 0;
-  const top = [...fixedExpenses].sort((a, b) => monthlyFixedAmount(b) - monthlyFixedAmount(a)).slice(0, 5);
-  return (
-    <section className={cardClass}>
-      <CardHead label="Vaste lasten" title="Wat ligt al vast" aside={<StatusBadge tone={ratio > 50 ? "warning" : "info"}>{ratio}% van inkomen</StatusBadge>} />
-      <InsightFigure label="Maandbasis" value={formatCurrency(monthlyTotal)} detail={`${fixedExpenses.length} beheerde vaste lasten`} />
-      <div className="mt-4 border-t border-border">
-        {top.map((expense) => (
-          <FlowRow key={expense.id} label={expense.supplier} value={monthlyFixedAmount(expense)} />
-        ))}
-        {!top.length ? <p className="py-2.5 text-xs text-[var(--color-text-muted)]">Nog geen vaste lasten beheerd.</p> : null}
-      </div>
-      <Link href="/vaste-lasten" className="mt-4 inline-flex items-center gap-1 text-[0.68rem] uppercase tracking-[0.18em] text-[var(--color-text)] hover:underline">Vaste lasten beheren <ArrowRight aria-hidden="true" size={13} /></Link>
-    </section>
-  );
-}
-
-function BufferDashboard({ selectedRow, insight, health }: { selectedRow?: BalanceRow; insight: DashboardInsight; health: FinancialHealthData }) {
-  const cashBuffer = selectedRow?.paymentBalance ?? insight.paymentBalance;
-  const savings = selectedRow?.savingsBalance ?? insight.savingsBalance;
-  const netSavingsMovement = (selectedRow?.savings ?? 0) - (selectedRow?.withdrawals ?? 0);
-  return (
-    <section className={cardClass}>
-      <CardHead label="Buffer" title="Buffer en sparen" aside={<StatusBadge tone={health.bufferStatus === "critical" ? "warning" : health.bufferStatus === "warning" ? "info" : "success"}>{roundMoney(health.bufferMonths)} mnd</StatusBadge>} />
-      <div className="border-t border-border">
-        <FlowRow label="Betaalbuffer" value={cashBuffer} tone="positive" />
-        <FlowRow label="Spaarrekening" value={savings} tone="positive" />
-        <FlowRow label="Netto spaarbeweging maand" value={netSavingsMovement} tone={netSavingsMovement >= 0 ? "positive" : "neutral"} />
-      </div>
-      <p className="mt-4 font-[family-name:var(--font-serif-house)] text-xs leading-5 text-[var(--color-text-muted)]">Potjes en weekgeld zijn tijdelijke buffers; de bankstand op de spaarrekening blijft leidend.</p>
-    </section>
-  );
-}
-
 function CategoryTrendChart({ rows, months }: { rows: DashboardInsight["categorySeries"]; months: string[] }) {
   const categories = getExpenseCategoryTrend(rows, months);
   if (!months.length || !categories.length) return <EmptyChart label="Nog geen categorie-trends beschikbaar." />;
@@ -633,25 +548,6 @@ function ForecastChart({ forecast }: { forecast: BalanceForecastData }) {
     };
   };
   return <EChartsPanel className="h-80" option={option} />;
-}
-
-function InsightFigure({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return (
-    <div>
-      <p className={labelClass}>{label}</p>
-      <span className="mt-2 block truncate text-3xl font-extralight tabular-nums text-[var(--color-text)]">{value}</span>
-      <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">{detail}</p>
-    </div>
-  );
-}
-
-function FlowRow({ label, value, tone = "neutral" }: { label: string; value: number; tone?: "neutral" | "positive" }) {
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-border py-2.5 text-xs">
-      <span className="text-[var(--color-text-muted)]">{label}</span>
-      <span className={tone === "positive" ? "tabular-nums text-[var(--color-success)]" : "tabular-nums text-[var(--color-text)]"}>{formatCurrency(value)}</span>
-    </div>
-  );
 }
 
 function EChartsPanel({ option, className, onDataPointClick }: { option: (theme: ChartTheme) => EChartsOption; className?: string; onDataPointClick?: (dataIndex: number) => void }) {

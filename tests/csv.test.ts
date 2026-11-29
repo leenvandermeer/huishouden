@@ -61,25 +61,35 @@ test("gefilterde transactie-export bewaart filters, sortering en bronvelden", ()
 
 test("Vandaag-CSV reconcileert exact met veilig te besteden", () => {
   const forecast: DashboardCashflowForecast = {
-    calculationVersion: "2.0.0",
+    calculationVersion: "3.0.0",
     asOf: "2026-09-21",
-    horizon: { date: "2026-09-24", reason: "next_income" },
+    horizon: { date: "2026-10-24", reason: "income_cycle" },
+    horizonDays: 33,
     state: "estimated",
     paymentBalance: 684.74,
-    scheduledExpenses: 110.09,
+    expectedIncome: 1000,
+    scheduledExpenses: 1110.09,
     expectedVariableExpenses: 178,
     explicitReservations: 0,
     uncertaintyMargin: 5,
     availableToSpend: 391.65,
+    shortfall: false,
+    lowPoint: { date: "2026-09-27", balance: 396.65 },
+    dailyVariableRate: 29.67,
+    dailyAmount: 11.87,
     incomeSources: [],
-    projectedBeforeIncome: 391.65,
     timeline: [],
+    days: [],
   };
+
   const csv = toTodayCalculationCsv(forecast, "2026-09-21T12:00:00.000Z");
   assert.match(csv, /"Veilig te besteden";391,65/);
   assert.match(csv, /"spending_history"/);
   assert.doesNotMatch(csv, /budget/);
-  assert.equal(forecast.paymentBalance - forecast.scheduledExpenses - forecast.expectedVariableExpenses - forecast.explicitReservations - forecast.uncertaintyMargin, forecast.availableToSpend);
+  assert.match(csv, /"Laagste punt";396,65/);
+  assert.match(csv, /"# calculation_contract";"3\.0\.0"/);
+  assert.equal(Math.round((forecast.paymentBalance + forecast.expectedIncome - forecast.scheduledExpenses - forecast.explicitReservations - forecast.expectedVariableExpenses) * 100) / 100, forecast.lowPoint.balance);
+  assert.equal(Math.round((forecast.lowPoint.balance - forecast.uncertaintyMargin) * 100) / 100, forecast.availableToSpend);
 });
 
 test("Vooruit-CSV sorteert uitgaven vóór inkomen op dezelfde dag", () => {

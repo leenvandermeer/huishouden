@@ -18,8 +18,10 @@ export default async function DashboardPage() {
   const currentMonth = forecast.asOf.slice(0, 7);
   const insight = getDailyMoneyInsight({ transactions: dataset.transactions, categories: dataset.categories, month: currentMonth, forecast, reviewCount: dashboard.reviewCount });
   const expenses = forecast.timeline.filter((item) => item.type === "expense");
-  const availableIsPositive = forecast.availableToSpend >= 0;
-  const horizon = forecast.nextIncome ? `${forecast.nextIncome.label} op ${formatCompactDate(forecast.nextIncome.date)}` : "het einde van de maand";
+  const fixedToLowPoint = expenses.filter((item) => item.date <= forecast.lowPoint.date && item.sourceType !== "reservation");
+  const shortfall = forecast.shortfall;
+  const horizonLabel = formatCompactDate(forecast.horizon.date);
+  const lowPointLabel = formatCompactDate(forecast.lowPoint.date);
 
   return (
     <div className="today-screen">
@@ -39,20 +41,21 @@ export default async function DashboardPage() {
         </div>
         <StatsStrip
           items={[
-            { label: "Veilig te besteden", value: formatCurrency(forecast.availableToSpend), detail: `tot ${horizon}`, lead: true, tone: availableIsPositive ? undefined : "risk" },
-            { label: "Per dag", value: forecast.dailyAmount != null ? formatCurrency(forecast.dailyAmount) : "—", detail: forecast.daysUntilIncome != null ? `${forecast.daysUntilIncome} ${forecast.daysUntilIncome === 1 ? "dag" : "dagen"} tot inkomen` : "geen inkomen gepland" },
-            { label: "Verwachte uitgaven", value: formatCurrency(forecast.expectedVariableExpenses), detail: "tot inkomen" },
+            shortfall
+              ? { label: FINANCIAL_TERMS.shortfall.label, value: formatCurrency(Math.abs(forecast.availableToSpend)), detail: `vóór ${lowPointLabel}`, lead: true, tone: "risk" as const }
+              : { label: FINANCIAL_TERMS.safeToSpend.label, value: formatCurrency(forecast.availableToSpend), detail: `laagste punt ${lowPointLabel}`, lead: true },
+            { label: "Per dag", value: forecast.dailyAmount != null ? formatCurrency(forecast.dailyAmount) : "—", detail: `bovenop je gewone tempo van ${formatCurrency(forecast.dailyVariableRate)}/dag, t/m ${horizonLabel}` },
+            { label: "Laagste saldo", value: formatCurrency(forecast.lowPoint.balance), detail: lowPointLabel, tone: forecast.lowPoint.balance < 0 ? "risk" as const : undefined },
             ...(forecast.nextIncome ? [{ label: "Volgend inkomen", value: `+${formatCurrency(forecast.nextIncome.amount)}`, detail: formatCompactDate(forecast.nextIncome.date) }] : []),
           ]}
         />
       </header>
 
-      <section className={`runway-stage ${availableIsPositive ? "runway-stage--safe" : "runway-stage--risk"}`} aria-labelledby="runway-title">
+      <section className={`runway-stage ${shortfall ? "runway-stage--risk" : "runway-stage--safe"}`} aria-labelledby="runway-title">
         <div className="section-head">
           <h2 id="runway-title">Geldroute</h2>
           <p>
-            Na {expenses.length} betaling{expenses.length === 1 ? "" : "en"} tot {horizon}
-            {forecast.daysUntilIncome != null ? `. Volgend inkomen over ${forecast.daysUntilIncome} ${forecast.daysUntilIncome === 1 ? "dag" : "dagen"}.` : "."}
+            Je verwachte saldo t/m {horizonLabel}, met {expenses.length} betaling{expenses.length === 1 ? "" : "en"} en je gewone uitgaventempo. Laagste punt op {lowPointLabel}.
           </p>
         </div>
         <MoneyRunway forecast={forecast} />
@@ -69,13 +72,15 @@ export default async function DashboardPage() {
       <details className="runway-breakdown">
         <summary>Waarom dit bedrag? <ArrowRight aria-hidden="true" size={15} /></summary>
         <dl>
-          <BreakdownRow label={FINANCIAL_TERMS.bankBalance.label} value={forecast.paymentBalance} href="/vermogen" />
+          <BreakdownRow label={FINANCIAL_TERMS.bankBalance.label} value={forecast.paymentBalance} href="/vermogen" hint="Alleen betaalrekeningen" />
+          <BreakdownRow label={FINANCIAL_TERMS.expectedIncome.label} value={forecast.expectedIncome} hint={`Tot het laagste punt op ${lowPointLabel}`} />
           <BreakdownRow label={FINANCIAL_TERMS.scheduledExpenses.label} value={-forecast.scheduledExpenses} />
-          <BreakdownRow label={FINANCIAL_TERMS.expectedVariableExpenses.label} value={-forecast.expectedVariableExpenses} hint="Op basis van je gemiddelde uitgaventempo" />
           {forecast.explicitReservations > 0 ? <BreakdownRow label={FINANCIAL_TERMS.explicitReservations.label} value={-forecast.explicitReservations} /> : null}
+          <BreakdownRow label={FINANCIAL_TERMS.expectedVariableExpenses.label} value={-forecast.expectedVariableExpenses} hint={`${formatCurrency(forecast.dailyVariableRate)} per dag, je gewone tempo`} />
           {forecast.uncertaintyMargin > 0 ? <BreakdownRow label={FINANCIAL_TERMS.uncertaintyMargin.label} value={-forecast.uncertaintyMargin} hint="Voor onzekere datums en wisselend of afwijkend inkomen" /> : null}
-          <BreakdownRow label={FINANCIAL_TERMS.safeToSpend.label} value={forecast.availableToSpend} strong />
+          <BreakdownRow label={shortfall ? FINANCIAL_TERMS.shortfall.label : FINANCIAL_TERMS.safeToSpend.label} value={forecast.availableToSpend} strong />
         </dl>
+        <p className="mt-2 text-xs text-[var(--color-text-muted)]">Horizon t/m {formatDate(forecast.horizon.date)} ({forecast.horizonDays} dagen){forecast.horizon.anchorIncome ? `: tot het tweede inkomen van ${forecast.horizon.anchorIncome.label}` : ""}{forecast.horizon.reason === "minimum_days" ? ", minimaal 31 dagen" : forecast.horizon.reason === "no_income" ? ": geen inkomen gepland, daarom 31 dagen" : ""}.</p>
         <div className="forecast-evidence mt-4 border-t border-border pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--color-text-subtle)]">Gebruikte bronnen</h3><span className="flex items-center gap-3">{user.role !== "readonly" ? <Link href="/api/export/today" className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"><Download aria-hidden="true" size={13} /> Exporteer CSV</Link> : null}<Link href="/vaste-lasten#income-planning" className="text-xs font-semibold text-brand hover:underline">Inkomsten beheren</Link></span></div>
           <div className="mt-2 grid gap-2 md:grid-cols-2">
@@ -86,11 +91,11 @@ export default async function DashboardPage() {
               </article>
             ))}
             <article className="rounded-xl border border-border bg-white p-3 text-xs">
-              <div className="flex items-start justify-between gap-2"><span><strong className="block text-brand">Vaste lasten</strong><small className="mt-1 block text-[var(--color-text-muted)]">{expenses.length} betaling{expenses.length === 1 ? "" : "en"} tot {formatDate(forecast.horizon.date)}</small></span><StatusBadge tone={expenses.some((expense) => expense.estimated) ? "info" : "success"}>{expenses.some((expense) => expense.estimated) ? "Deels geschat" : "Zelf ingevuld"}</StatusBadge></div>
+              <div className="flex items-start justify-between gap-2"><span><strong className="block text-brand">Vaste lasten</strong><small className="mt-1 block text-[var(--color-text-muted)]">{fixedToLowPoint.length} betaling{fixedToLowPoint.length === 1 ? "" : "en"} t/m {formatDate(forecast.lowPoint.date)}</small></span><StatusBadge tone={fixedToLowPoint.some((expense) => expense.estimated) ? "info" : "success"}>{fixedToLowPoint.some((expense) => expense.estimated) ? "Deels geschat" : "Zelf ingevuld"}</StatusBadge></div>
               <div className="mt-2 flex items-center justify-between gap-2"><span className="font-semibold">{formatCurrency(forecast.scheduledExpenses)}</span><Link href="/vaste-lasten" className="text-brand hover:underline">Bekijk bronnen</Link></div>
             </article>
             <article className="rounded-xl border border-border bg-white p-3 text-xs">
-              <div className="flex items-start justify-between gap-2"><span><strong className="block text-brand">Dagelijkse uitgaven</strong><small className="mt-1 block text-[var(--color-text-muted)]">Uitgaventempo laatste maanden tot {formatDate(forecast.horizon.date)}</small></span><StatusBadge tone="info">Berekend</StatusBadge></div>
+              <div className="flex items-start justify-between gap-2"><span><strong className="block text-brand">Dagelijkse uitgaven</strong><small className="mt-1 block text-[var(--color-text-muted)]">{formatCurrency(forecast.dailyVariableRate)} per dag tot {formatDate(forecast.lowPoint.date)}</small></span><StatusBadge tone="info">Berekend</StatusBadge></div>
               <div className="mt-2 flex items-center justify-between gap-2"><span className="font-semibold">{formatCurrency(forecast.expectedVariableExpenses)}</span><Link href="/transacties?kind=uitgaven" className="text-brand hover:underline">Bekijk uitgaven</Link></div>
             </article>
           </div>

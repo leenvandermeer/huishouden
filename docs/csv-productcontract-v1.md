@@ -49,6 +49,10 @@ Een verschil groter dan €0,01 tussen scherm en CSV blokkeert een release.
 
 De export bevat dezelfde samenvatting als het scherm: direct beschikbaar, gereserveerd, lange termijn, schulden en netto vermogen. Iedere rekeningregel vermeldt type, groep, saldo, peildatum, saldobron, kwaliteitsstatus, saldoverschil, laatste import en laatste transactie. Schulden worden als negatieve rekeningstand opgenomen; interne overboekingen veranderen het netto totaal niet.
 
+## Rekencontract 3.0.0
+
+Financiële metadata gebruikt sinds 3.0.0 `# calculation_contract;3.0.0`. Kolommen en volgorde blijven gelijk (productcontract 1.1). De Vandaag-CSV (`today_calculation`) bevat de optelbrug tot het laagste punt: `balance` (saldo betaalrekeningen), `addition` (verwachte inkomsten), `deduction` (vaste lasten, reserveringen, dagelijkse uitgaven), `low_point`, `deduction` (onzekerheidsbuffer), `result` (Veilig te besteden of Tekort) en `per_day`. De filtersregel vermeldt `horizon`, `reason`, `low_point` en `daily_rate`. De Vooruit-CSV bevat de wekelijkse regel "Dagelijkse uitgaven (geschat)" met frequentie `wekelijks` en bron `variable:daily-spending`.
+
 ## Rekencontract 2.0.0 en versie 1.1
 
 Financiële metadata gebruikt rekencontract 2.0.0. De kolommen blijven gelijk. De bron voor verwachte uitgaven in Vandaag heet `spending_history`: het historische uitgaventempo, zonder budgetten.

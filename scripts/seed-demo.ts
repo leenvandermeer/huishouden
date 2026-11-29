@@ -376,6 +376,8 @@ async function main() {
     client.release();
     await pool.end();
   }
+  // Classify one-off transactions in the fresh demo data (migrate runs the idempotent backfill).
+  run("scripts/migrate.ts");
 }
 
 main().catch((error) => {

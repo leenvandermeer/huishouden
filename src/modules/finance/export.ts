@@ -24,7 +24,7 @@ const tableQueries = {
   account_balance_observations: "select id, account_id, observed_on, observed_at, balance, source, import_id from account_balance_observations order by account_id, observed_on, observed_at",
   categories: "select id, name, parent, kind, valid_from, valid_to, created_at from categories order by parent nulls first, name",
   transactions:
-    "select id, account_id, import_id, booked_at, counterparty, counter_account, description, amount, category_id, kind, transaction_hash, internal_transfer_group, rule_applied, created_at from transactions order by booked_at desc, created_at desc",
+    "select id, account_id, import_id, booked_at, counterparty, counter_account, description, amount, category_id, kind, transaction_hash, internal_transfer_group, rule_applied, one_off_override, created_at from transactions order by booked_at desc, created_at desc",
   pots: "select id, account_id, name, target_amount, current_amount, target_date, monthly_reservation, created_at from pots order by account_id nulls last, name",
   fixed_expenses: "select id, supplier, category_id, amount, previous_amount, frequency, next_due_on, valid_from, valid_to, created_at from fixed_expenses order by supplier",
   recurring_incomes: "select id, label, amount, frequency, next_expected_on, valid_from, valid_to, created_at, updated_at from recurring_incomes order by label",

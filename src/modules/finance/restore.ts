@@ -7,7 +7,7 @@ const restoreTables = {
   account_balance_observations: ["id", "account_id", "observed_on", "observed_at", "balance", "source", "import_id"],
   categories: ["id", "name", "parent", "kind", "valid_from", "valid_to", "created_at"],
   imports: ["id", "source_bank", "filename", "file_hash", "transaction_count", "account_count", "imported_at"],
-  transactions: ["id", "account_id", "import_id", "booked_at", "counterparty", "counter_account", "description", "amount", "category_id", "kind", "transaction_hash", "internal_transfer_group", "rule_applied", "created_at"],
+  transactions: ["id", "account_id", "import_id", "booked_at", "counterparty", "counter_account", "description", "amount", "category_id", "kind", "transaction_hash", "internal_transfer_group", "rule_applied", "one_off_override", "created_at"],
   pots: ["id", "account_id", "name", "target_amount", "current_amount", "target_date", "monthly_reservation", "created_at"],
   fixed_expenses: ["id", "supplier", "category_id", "amount", "previous_amount", "frequency", "next_due_on", "valid_from", "valid_to", "created_at"],
   recurring_incomes: ["id", "label", "amount", "frequency", "next_expected_on", "valid_from", "valid_to", "created_at", "updated_at"],
@@ -112,6 +112,11 @@ export async function restoreSnapshot(rawJson: string, selectedSections: Restore
   } finally {
     client.release();
   }
+  if (tables.includes("transactions") || tables.includes("fixed_expenses")) {
+    // one_off_auto is derived data and not in the back-up; recompute it after a restore.
+    const { refreshOneOffClassifications } = await import("./repository");
+    await refreshOneOffClassifications().catch((error: unknown) => console.error("Eenmalige posten na herstel niet bijgewerkt", error instanceof Error ? error.message : error));
+  }
 
   return {
     application: snapshot.manifest.application,
@@ -156,6 +161,7 @@ function validateRestoreSnapshot(snapshot: RestoreSnapshot) {
   }
   for (const transaction of snapshot.data.transactions ?? []) {
     transaction.counter_account ??= null;
+    transaction.one_off_override ??= null;
   }
   for (const rule of snapshot.data.categorization_rules ?? []) {
     rule.match_scope ??= "counterparty_description";

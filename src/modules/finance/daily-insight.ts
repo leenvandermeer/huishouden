@@ -23,17 +23,17 @@ export function getDailyMoneyInsight(input: {
   if (input.forecast.state === "setup") {
     return {
       title: "Plan je volgende inkomen.",
-      detail: "Zonder inkomensdatum kunnen we je veilige ruimte niet tot je volgende inkomen berekenen.",
+      detail: "Zonder inkomen rekenen we 31 dagen vooruit zonder bijschrijvingen; plan je inkomen voor een betrouwbaar bedrag.",
       actionLabel: "Inkomen plannen",
       href: "/vaste-lasten#income-planning",
       tone: "attention",
     };
   }
 
-  if (input.forecast.availableToSpend < 0) {
+  if (input.forecast.shortfall || input.forecast.availableToSpend < 0) {
     return {
-      title: `Je mist ${formatWholeEuros(Math.abs(input.forecast.availableToSpend))} tot je volgende inkomen.`,
-      detail: "Bekijk welke geplande betaling de ruimte kleiner maakt.",
+      title: `Je komt ${formatWholeEuros(Math.abs(input.forecast.availableToSpend))} tekort vóór ${formatLongDate(input.forecast.lowPoint.date)}.`,
+      detail: "Ook je volgende inkomen is dan al nodig voor de lasten daarna. Bekijk welke betalingen de ruimte kleiner maken.",
       actionLabel: "Bekijk planning",
       href: "/planning",
       tone: "attention",
@@ -88,7 +88,8 @@ function getFastestPaceSignal(input: { transactions: Transaction[]; categories: 
   const current = new Map<string, number>();
   const history = new Map<string, number>();
   for (const transaction of input.transactions) {
-    if (transaction.amount >= 0 || transaction.kind === "interne_overboeking" || !transaction.categoryId) continue;
+    // One-off large items (rekencontract v3) are not part of the ordinary tempo.
+    if (transaction.amount >= 0 || transaction.kind === "interne_overboeking" || !transaction.categoryId || transaction.oneOff) continue;
     if (!variableCategories.has(transaction.categoryId)) continue;
     const month = transaction.date.slice(0, 7);
     const target = month === input.month ? current : referenceSet.has(month) ? history : undefined;
@@ -118,6 +119,10 @@ function getAmsterdamDateParts(date: Date) {
   }).formatToParts(date);
   const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
   return { year: Number(value("year")), month: Number(value("month")), day: Number(value("day")) };
+}
+
+function formatLongDate(value: string) {
+  return new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "long", timeZone: "Europe/Amsterdam" }).format(new Date(`${value}T12:00:00Z`));
 }
 
 function formatWholeEuros(value: number) {

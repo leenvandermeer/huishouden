@@ -31,6 +31,27 @@ async function main() {
     client.release();
     await pool.end();
   }
+  await backfillOneOffTransactions();
+}
+
+/**
+ * Backfill of `transactions.one_off_auto` (migration 048, rekencontract 3.0.0).
+ * Runs after every migration run, so each deploy (Dockerfile/deploy.sh run
+ * `npm run db:migrate`) classifies existing data. The classifier is
+ * idempotent and only writes changed rows. A failure is logged but does not
+ * fail the deploy: without it the app behaves as before (nothing one-off).
+ */
+async function backfillOneOffTransactions() {
+  const { refreshOneOffClassifications } = await import("../src/modules/finance/repository");
+  const { getPool } = await import("../src/server/db/pool");
+  try {
+    const result = await refreshOneOffClassifications();
+    console.log(`Eenmalige posten geclassificeerd: ${result.checked} transacties, ${result.changed} gewijzigd, ${result.oneOff} eenmalig.`);
+  } catch (error) {
+    console.error("Waarschuwing: eenmalige posten konden niet worden geclassificeerd:", error instanceof Error ? error.message : error);
+  } finally {
+    await getPool().end();
+  }
 }
 
 main().catch((error) => {

@@ -13,7 +13,7 @@ interface ForwardCsvEvent {
   label: string;
   amount: number;
   direction: "inkomen" | "uitgave";
-  frequency: Frequency | "eenmalig";
+  frequency: Frequency | "eenmalig" | "wekelijks";
   status: string;
   confidence: string;
   estimated: boolean;
@@ -56,15 +56,22 @@ export function toFilteredTransactionsCsv(input: {
 }
 
 export function toTodayCalculationCsv(forecast: DashboardCashflowForecast, exportedAt?: string) {
-  const metadata = csvMetadata("today_calculation", exportedAt, forecast.asOf, `horizon=${forecast.horizon.date};reason=${forecast.horizon.reason}`);
+  const metadata = csvMetadata("today_calculation", exportedAt, forecast.asOf, `horizon=${forecast.horizon.date};reason=${forecast.horizon.reason};low_point=${forecast.lowPoint.date};daily_rate=${forecast.dailyVariableRate}`);
+  const low = forecast.lowPoint.date;
+  const expenses = forecast.timeline.filter((item) => item.type === "expense" && item.date <= low && item.sourceType !== "reservation");
+  const incomes = forecast.timeline.filter((item) => item.type === "income" && item.date < low);
+  // Bridge to the low point: the amounts add up exactly to the result row.
   const rows: CsvValue[][] = [
     ["component", "date", "label", "amount", "estimated", "confidence", "source"],
-    ["balance", forecast.asOf, "Op betaalrekeningen", forecast.paymentBalance, false, "confirmed", "accounts"],
-    ["deduction", forecast.horizon.date, "Vaste lasten vóór inkomen", -forecast.scheduledExpenses, forecast.timeline.some((item) => item.type === "expense" && item.estimated), weakestConfidence(forecast.timeline.filter((item) => item.type === "expense").map((item) => item.confidence)), "fixed_expenses"],
-    ["deduction", forecast.horizon.date, "Verwachte uitgaven vóór inkomen", -forecast.expectedVariableExpenses, true, "calculated", "spending_history"],
-    ["deduction", forecast.horizon.date, "Bewuste reserveringen", -forecast.explicitReservations, false, "confirmed", "reservations"],
-    ["deduction", forecast.horizon.date, "Onzekerheidsbuffer", -forecast.uncertaintyMargin, true, "calculated", "forecast_margin"],
-    ["result", forecast.horizon.date, "Veilig te besteden", forecast.availableToSpend, forecast.state !== "planned", forecast.state === "planned" ? "confirmed" : "estimated", `contract:${forecast.calculationVersion}`],
+    ["balance", forecast.asOf, "Saldo nu (betaalrekeningen)", forecast.paymentBalance, false, "confirmed", "accounts"],
+    ["addition", low, "Verwachte inkomsten", forecast.expectedIncome, incomes.some((item) => item.estimated), weakestConfidence(incomes.map((item) => item.confidence)), "incomes"],
+    ["deduction", low, "Vaste lasten", negate(forecast.scheduledExpenses), expenses.some((item) => item.estimated), weakestConfidence(expenses.map((item) => item.confidence)), "fixed_expenses"],
+    ["deduction", low, "Reserveringen", negate(forecast.explicitReservations), false, "confirmed", "reservations"],
+    ["deduction", low, "Dagelijkse uitgaven", negate(forecast.expectedVariableExpenses), true, "calculated", "spending_history"],
+    ["low_point", low, "Laagste punt", forecast.lowPoint.balance, true, "calculated", "projection"],
+    ["deduction", low, "Onzekerheidsbuffer", negate(forecast.uncertaintyMargin), true, "calculated", "forecast_margin"],
+    ["result", low, forecast.shortfall ? "Tekort" : "Veilig te besteden", forecast.availableToSpend, forecast.state !== "planned", forecast.state === "planned" ? "confirmed" : "estimated", `contract:${forecast.calculationVersion}`],
+    ["per_day", forecast.horizon.date, "Per dag bovenop gewoon tempo", forecast.dailyAmount ?? "", true, "calculated", "projection"],
   ];
   return encodeExcelCsv([...metadata, [], ...rows]);
 }
@@ -145,6 +152,11 @@ function csvMetadata(reportType: string, exportedAt = new Date().toISOString(), 
 function serializableFilters(filters: TransactionSearchFilters) {
   const { counterAccount: _counterAccount, page: _page, pageSize: _pageSize, ...result } = filters;
   return result;
+}
+
+/** Deductions as negative amounts, without a "-0" for zero. */
+function negate(value: number) {
+  return value ? -value : 0;
 }
 
 function weakestConfidence(values: Array<"high" | "medium" | "low">) {

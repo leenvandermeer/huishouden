@@ -24,10 +24,12 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
         title={`De komende ${horizonDays} dagen`}
         description="Alle verwachte geldmomenten, gegroepeerd per week."
         stats={[
-          { label: "Laagste verwachte ruimte", value: formatCurrency(model.lowestBalance), detail: `binnen ${horizonDays} dagen`, lead: true, tone: model.lowestBalance < 0 ? "risk" : undefined },
+          model.shortfall
+            ? { label: "Tekort", value: formatCurrency(Math.abs(model.safeToSpend)), detail: `vóór ${formatDate(model.lowPoint.date)}`, lead: true, tone: "risk" as const }
+            : { label: "Veilig te besteden", value: formatCurrency(model.safeToSpend), detail: `laagste punt ${formatDate(model.lowPoint.date)}`, lead: true },
+          { label: `Laagste saldo binnen ${horizonDays} dagen`, value: formatCurrency(model.lowestBalance), detail: formatDate(model.lowestBalanceDate), tone: model.lowestBalance < 0 ? "risk" as const : undefined },
           { label: "Nu op betaalrekeningen", value: formatCurrency(model.openingBalance), detail: `Peildatum ${formatDate(model.asOf)}` },
           { label: `Stand na ${horizonDays} dagen`, value: formatCurrency(model.closingBalance), detail: formatDate(model.endDate) },
-          { label: "Geldmomenten", value: model.events.length, detail: `${model.weeks.length} ${model.weeks.length === 1 ? "week" : "weken"}` },
         ]}
         actions={
           <>
@@ -41,7 +43,7 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
       />
 
       <p className="mb-6 max-w-3xl text-xs leading-5 text-[var(--color-text-muted)]">
-        De verwachte ruimte is gebaseerd op je vaste en geplande posten. Dagelijkse uitgaven zoals boodschappen zijn hier niet in meegerekend; die zie je terug in Veilig te besteden op Vandaag.
+        Vaste lasten, inkomsten, reserveringen, geplande posten en je gewone uitgaventempo van {formatCurrency(model.dailyVariableRate)} per dag (als wekelijkse regel) tellen mee. Veilig te besteden is hetzelfde bedrag als op Vandaag: het laagste saldo t/m {formatDate(model.horizon.date)} min de onzekerheidsbuffer.
       </p>
 
       {canMutate ? (
@@ -69,13 +71,13 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
                   <time dateTime={event.date} className="text-xs text-[var(--color-text-muted)]">{formatDate(event.date)}</time>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2"><span className={event.direction === "income" ? "text-[var(--color-success)]" : "text-[var(--color-text-muted)]"}>{event.direction === "income" ? <ArrowDown aria-hidden="true" size={14} /> : <ArrowUp aria-hidden="true" size={14} />}</span><strong className="truncate text-sm font-medium text-[var(--color-text)]">{event.label}</strong><StatusBadge tone={forecastStatusTone(event.status)}>{FORECAST_STATUS_LABELS[event.status]}</StatusBadge></div>
-                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">{event.accountLabel} · {event.frequency ? frequencyLabel(event.frequency) : "Eenmalig"} · ruimte erna {formatCurrency(event.projectedBalance)}</p>
+                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">{event.accountLabel} · {event.sourceType === "variable" ? "Gewoon tempo, per week" : event.frequency ? frequencyLabel(event.frequency) : "Eenmalig"} · ruimte erna {formatCurrency(event.projectedBalance)}{event.note ? ` · ${event.note}` : ""}</p>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <strong className={`money-value min-w-24 text-right font-light ${event.direction === "income" ? "text-[var(--color-success)]" : "text-[var(--color-text)]"}`}>{event.direction === "income" ? "+" : "−"}{formatCurrency(event.amount)}</strong>
-                    {event.sourceType === "one_off" && canMutate ? <form action={removeOneOffCashEvent}><input type="hidden" name="eventId" value={event.sourceId} /><Button type="submit" size="sm" variant="ghost">Verwijderen</Button></form> : <Link href={event.sourceHref} className="inline-flex min-h-8 items-center px-2 text-[0.66rem] uppercase tracking-[0.1em] text-[var(--color-text)] hover:bg-[var(--color-surface)]">{event.estimated ? "Bevestigen" : "Wijzigen"}</Link>}
-                    {event.estimated && canMutate ? <form action={makeForecastEventOneOff}><input type="hidden" name="sourceType" value={event.sourceType} /><input type="hidden" name="sourceId" value={event.sourceId} /><input type="hidden" name="label" value={event.label} /><input type="hidden" name="amount" value={event.amount} /><input type="hidden" name="direction" value={event.direction} /><input type="hidden" name="dueOn" value={event.date} /><Button type="submit" size="sm" variant="ghost">Eenmalig maken</Button></form> : null}
-                    {event.sourceType !== "one_off" && canMutate ? <form action={skipOneForecastOccurrence}><input type="hidden" name="eventKey" value={event.eventKey} /><input type="hidden" name="label" value={event.label} /><input type="hidden" name="occurrenceDate" value={event.date} /><Button type="submit" size="sm" variant="ghost">Overslaan</Button></form> : null}
+                    {event.sourceType === "variable" ? <Link href={event.sourceHref} className="inline-flex min-h-8 items-center px-2 text-[0.66rem] uppercase tracking-[0.1em] text-[var(--color-text)] hover:bg-[var(--color-surface)]">Uitgaven</Link> : event.sourceType === "one_off" && canMutate ? <form action={removeOneOffCashEvent}><input type="hidden" name="eventId" value={event.sourceId} /><Button type="submit" size="sm" variant="ghost">Verwijderen</Button></form> : <Link href={event.sourceHref} className="inline-flex min-h-8 items-center px-2 text-[0.66rem] uppercase tracking-[0.1em] text-[var(--color-text)] hover:bg-[var(--color-surface)]">{event.estimated ? "Bevestigen" : "Wijzigen"}</Link>}
+                    {event.estimated && event.sourceType !== "variable" && canMutate ? <form action={makeForecastEventOneOff}><input type="hidden" name="sourceType" value={event.sourceType} /><input type="hidden" name="sourceId" value={event.sourceId} /><input type="hidden" name="label" value={event.label} /><input type="hidden" name="amount" value={event.amount} /><input type="hidden" name="direction" value={event.direction} /><input type="hidden" name="dueOn" value={event.date} /><Button type="submit" size="sm" variant="ghost">Eenmalig maken</Button></form> : null}
+                    {event.sourceType !== "one_off" && event.sourceType !== "variable" && canMutate ? <form action={skipOneForecastOccurrence}><input type="hidden" name="eventKey" value={event.eventKey} /><input type="hidden" name="label" value={event.label} /><input type="hidden" name="occurrenceDate" value={event.date} /><Button type="submit" size="sm" variant="ghost">Overslaan</Button></form> : null}
                   </div>
                 </article>
               ))}
