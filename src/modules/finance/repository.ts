@@ -237,6 +237,8 @@ export interface DashboardInsight {
     month: string;
     categoryId?: string;
     label: string;
+    /** Kind of the category itself (e.g. `inkomen`), separate from the flow kind below. */
+    categoryKind?: string;
     kind: Transaction["kind"] | "sparen" | "beleggen" | "ontsparen" | "bijschrijving";
     amount: number;
   }>;
@@ -1366,6 +1368,7 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
          to_char(t.booked_at, 'YYYY-MM') as month,
          t.category_id,
          coalesce(c.name, 'Nog kiezen') as category_name,
+         c.kind as category_kind,
          case
            when t.category_id = 'sparen' and t.amount < 0 then 'sparen'
            when t.category_id = 'sparen' and t.amount > 0 then 'ontsparen'
@@ -1384,6 +1387,7 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
          to_char(t.booked_at, 'YYYY-MM'),
          t.category_id,
          c.name,
+         c.kind,
          case
            when t.category_id = 'sparen' and t.amount < 0 then 'sparen'
            when t.category_id = 'sparen' and t.amount > 0 then 'ontsparen'
@@ -1430,6 +1434,7 @@ export async function getDashboardInsightFromDatabase(): Promise<DashboardInsigh
         month: row.month,
         categoryId: row.category_id ?? undefined,
         label: row.category_name,
+        categoryKind: row.category_kind ?? undefined,
         kind: row.kind,
         amount: Number(row.amount),
       })),
@@ -1456,10 +1461,10 @@ export function splitBusinessCategorySeries(
   const extraLabel = nameOf("onderneming-extra", "Onderneming extra");
   const kept = rows.filter((row) => row.categoryId !== "inkomsten-onderneming" && row.categoryId !== "onderneming-extra");
   const split = months.flatMap((month) => [
-    ...(month.salary > 0 ? [{ month: month.month, categoryId: "inkomsten-onderneming", label: salaryLabel, kind: "bijschrijving" as const, amount: month.salary }] : []),
-    ...(month.extra > 0 ? [{ month: month.month, categoryId: "onderneming-extra", label: extraLabel, kind: "bijschrijving" as const, amount: month.extra }] : []),
-    ...(month.extra < 0 ? [{ month: month.month, categoryId: "onderneming-extra", label: extraLabel, kind: "inkomen" as const, amount: roundMoney(-month.extra) }] : []),
-    ...(month.net < 0 ? [{ month: month.month, categoryId: "inkomsten-onderneming", label: salaryLabel, kind: "inkomen" as const, amount: roundMoney(-month.net) }] : []),
+    ...(month.salary > 0 ? [{ month: month.month, categoryId: "inkomsten-onderneming", label: salaryLabel, categoryKind: "inkomen", kind: "bijschrijving" as const, amount: month.salary }] : []),
+    ...(month.extra > 0 ? [{ month: month.month, categoryId: "onderneming-extra", label: extraLabel, categoryKind: "inkomen", kind: "bijschrijving" as const, amount: month.extra }] : []),
+    ...(month.extra < 0 ? [{ month: month.month, categoryId: "onderneming-extra", label: extraLabel, categoryKind: "inkomen", kind: "inkomen" as const, amount: roundMoney(-month.extra) }] : []),
+    ...(month.net < 0 ? [{ month: month.month, categoryId: "inkomsten-onderneming", label: salaryLabel, categoryKind: "inkomen", kind: "inkomen" as const, amount: roundMoney(-month.net) }] : []),
   ]);
   return [...kept, ...split].sort((a, b) => a.month.localeCompare(b.month) || b.amount - a.amount);
 }
@@ -4079,6 +4084,7 @@ interface DashboardCategoryInsightRow {
   month: string;
   category_id: string | null;
   category_name: string;
+  category_kind: string | null;
   kind: Transaction["kind"] | "sparen" | "ontsparen" | "bijschrijving";
   amount: string;
 }

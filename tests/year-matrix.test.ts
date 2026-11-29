@@ -12,13 +12,18 @@ const month = (value: string, overrides: Partial<BalanceRow> = {}): BalanceRow =
 test("jaartabel: blokken, totaalregels, standen met eindstand en toekomstige maanden leeg", () => {
   const matrix = buildYearMatrix(
     [month("2026-10"), month("2026-11", { spendableNet: -800, totalBalance: 9000, oneOffVariableExpenses: 3000 })],
-    [{ month: "2026-11", categoryId: "inkomsten-onderneming", label: "Onderneming", kind: "bijschrijving", amount: 5500 }],
+    [
+      { month: "2026-11", categoryId: "inkomsten-onderneming", label: "Onderneming", categoryKind: "inkomen", kind: "bijschrijving", amount: 5500 },
+      { month: "2026-11", categoryId: "salaris", label: "Salaris", categoryKind: "inkomen", kind: "bijschrijving", amount: 2900 },
+      // A refund in an expense category is not income and gets no income row.
+      { month: "2026-11", categoryId: "horeca", label: "Horeca", categoryKind: "variabele_uitgave", kind: "bijschrijving", amount: 40 },
+    ],
     "2026",
   );
   assert.deepEqual(matrix.blocks.map((block) => block.title), ["Inkomsten", "Uitgaven", "Resultaat", "Sparen & beleggen", "Stand eind maand"]);
   const labels = matrix.blocks.map((block) => block.rows.map((row) => row.label));
   // Eenmalig only where non-zero this year: not under income, yes under variable expenses.
-  assert.deepEqual(labels[0], ["Inkomsten", "Onderneming"]);
+  assert.deepEqual(labels[0], ["Inkomsten", "Salaris", "Onderneming"]);
   assert.deepEqual(labels[1], ["Vaste lasten", "Variabele uitgaven", "waarvan eenmalig", "Reserveringen", "Totaal uitgaven"]);
   const result = matrix.blocks[2].rows[0];
   assert.equal(result.variant, "result");

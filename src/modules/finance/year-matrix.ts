@@ -52,14 +52,26 @@ export function buildYearMatrix(rows: BalanceRow[], categoryRows: CategoryRow[],
   // Business income is already split per month (salary up to the cap, the rest extra) in categorySeries.
   const incomeCategoryAmount = (month: string, categoryId: string) => categoryRows.filter((row) => row.month === month && row.categoryId === categoryId && row.kind === "bijschrijving").reduce((sum, row) => sum + row.amount, 0);
 
+  // Every income category of this year as its own indented row: salary, business (split per
+  // month), extra withdrawals, benefits, other income. Largest first, business pair kept together.
+  const yearRows = categoryRows.filter((row) => row.month.startsWith(`${year}-`) && row.kind === "bijschrijving" && row.categoryKind === "inkomen" && row.categoryId);
+  const incomeCategories = [...new Map(yearRows.map((row) => [row.categoryId as string, row.label])).entries()]
+    .map(([categoryId, label]) => ({ categoryId, label, total: yearRows.filter((row) => row.categoryId === categoryId).reduce((sum, row) => sum + row.amount, 0) }))
+    .sort((a, b) => incomeOrder(a.categoryId) - incomeOrder(b.categoryId) || b.total - a.total);
+  const incomeSubRows: RowSpec[] = incomeCategories.map((category) => ({
+    label: category.label,
+    variant: "sub",
+    optional: true,
+    get: (_row, month) => incomeCategoryAmount(month, category.categoryId),
+  }));
+
   const specs: Array<{ id: YearMatrixBlock["id"]; title: string; rows: RowSpec[] }> = [
     {
       id: "income",
       title: "Inkomsten",
       rows: [
         { label: "Inkomsten", variant: "total", get: (row) => row?.income ?? 0 },
-        { label: "Onderneming", variant: "sub", optional: true, get: (_row, month) => incomeCategoryAmount(month, BUSINESS_INCOME_CATEGORY_ID) },
-        { label: "Onderneming extra", variant: "sub", optional: true, get: (_row, month) => incomeCategoryAmount(month, BUSINESS_EXTRA_CATEGORY_ID) },
+        ...incomeSubRows,
         { label: "waarvan eenmalig", variant: "oneOff", optional: true, get: (row) => row?.oneOffIncome ?? 0 },
       ],
     },
@@ -122,6 +134,14 @@ export function yearMatrixToCsv(matrix: YearMatrix, formatMonth: (month: string)
   const headers = ["Blok", "Post", ...matrix.months.map(formatMonth), "Jaar (standen: eind)", "Gem."];
   const rows = matrix.blocks.flatMap((block) => block.rows.map((row) => [block.title, row.label, ...row.values, row.total, row.average]));
   return encodeExcelCsv([headers, ...rows]);
+}
+
+/** Salary first, then the business salary and extra next to each other, then the rest. */
+function incomeOrder(categoryId: string) {
+  if (categoryId === "salaris") return 0;
+  if (categoryId === BUSINESS_INCOME_CATEGORY_ID) return 1;
+  if (categoryId === BUSINESS_EXTRA_CATEGORY_ID) return 2;
+  return 3;
 }
 
 function roundMoney(value: number) {
