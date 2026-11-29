@@ -134,7 +134,9 @@ export function resolveSpendingCoverage(accounts: SpendingCoverageAccount[], asO
   if (covered.length) {
     return {
       covered: true as const,
-      firstCoveredMonth: covered.map((account) => account.firstMonth as string).sort().at(-1),
+      // History starts with the oldest covered payment account: an account opened later simply
+      // had no spending before it existed, so it must not cut off the older months.
+      firstCoveredMonth: covered.map((account) => account.firstMonth as string).sort()[0],
       coveredAccountIds: covered.map((account) => account.id),
     };
   }

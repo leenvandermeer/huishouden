@@ -135,8 +135,8 @@ test("spaar- en beleggingsrekeningen en uitgesloten rekeningen bepalen de dekkin
     { id: "uitgesloten", type: "betaalrekening", ownAccount: true, excludedFromImport: true, firstMonth: "2026-09" },
   ], "2026-11-29");
   assert.equal(coverage.firstCoveredMonth, "2026-04");
-  // A second covered payment account with a later start does narrow the window to its complete months.
-  assert.equal(resolveSpendingCoverage([mainAccount, { id: "tweede", type: "betaalrekening", ownAccount: true, firstMonth: "2026-08" }], "2026-11-29").firstCoveredMonth, "2026-08");
+  // A second covered payment account opened later does not cut off the older history.
+  assert.equal(resolveSpendingCoverage([mainAccount, { id: "tweede", type: "betaalrekening", ownAccount: true, firstMonth: "2026-08" }], "2026-11-29").firstCoveredMonth, "2026-04");
 });
 
 test("zonder gedekte betaalrekening geldt de korte-historiebuffer en is het tempo nooit stil 0", () => {
